@@ -138,8 +138,7 @@ setup_nandsim_fit() {
 	snf_mtd_idx=""
 	snf_i=0
 	while [ "$snf_i" -lt 15 ]; do
-		if snf_mtd_idx="$(find_mtd_index "NAND simulator partition 1")" ||
-			snf_mtd_idx="$(find_mtd_index "ubi")"; then
+		if snf_mtd_idx="$(find_mtd_index "NAND simulator partition 1")"; then
 			[ -c "/dev/mtd${snf_mtd_idx}" ] && break
 		fi
 		snf_mtd_idx=""
@@ -147,7 +146,7 @@ setup_nandsim_fit() {
 		snf_i=$((snf_i + 1))
 	done
 	[ -n "$snf_mtd_idx" ] || {
-		printf 'overlay-ubi: nandsim partition 1 (or ubi) MTD device did not appear\n' >&2
+		printf 'overlay-ubi: nandsim partition 1 MTD device did not appear\n' >&2
 		return 1
 	}
 	snf_mtd_dev="/dev/mtd${snf_mtd_idx}"
@@ -292,10 +291,32 @@ reconcile_upper_version() {
 	IFS= read -r ruv_new_id <"${ruv_rom}/etc/image-id" || return 0
 	[ -n "$ruv_new_id" ] || return 0
 
+	ruv_stage="${ruv_overlay}/.migrate-stage"
+	ruv_prev="${ruv_overlay}/.migrate-previous"
+	# Recover a committed preparation before accepting a missing stamp as first boot.
+	if [ -d "$ruv_prev" ]; then
+		if [ ! -d "$ruv_upper" ]; then
+			if [ -s "$ruv_stage/.base-image-id" ]; then
+				mv "$ruv_stage" "$ruv_upper"
+			else
+				mv "$ruv_prev" "$ruv_upper"
+			fi
+		fi
+		rm -rf "$ruv_work"
+		sync
+		rm -rf "$ruv_prev"
+	elif [ -d "$ruv_stage" ] && [ ! -s "$ruv_stamp" ]; then
+		# Interrupted legacy copy-back: the stage is the only complete copy.
+		rm -rf "$ruv_upper" "$ruv_work"
+		printf '%s\n' "$ruv_new_id" >"$ruv_stage/.base-image-id"
+		mv "$ruv_stage" "$ruv_upper"
+	fi
 	if [ -f "${ruv_overlay}/.factory-reset" ]; then
-		rm -rf "$ruv_upper" "$ruv_work" "${ruv_overlay}/.factory-reset"
+		rm -rf "$ruv_upper" "$ruv_work" "$ruv_stage"
 		mkdir -p "$ruv_upper" "$ruv_work"
 		printf '%s\n' "$ruv_new_id" >"$ruv_stamp"
+		sync
+		rm -f "${ruv_overlay}/.factory-reset"
 		return 0
 	fi
 
@@ -312,7 +333,6 @@ reconcile_upper_version() {
 
 	# Cross-version firmware upgrade detected: keep user config and whitelisted paths,
 	# purge stale OS/dpkg layers so they cannot shadow the new SquashFS lowerdir.
-	ruv_stage="${ruv_overlay}/.migrate-stage"
 	rm -rf "$ruv_stage"
 	mkdir -p "$ruv_stage"
 
@@ -324,13 +344,31 @@ reconcile_upper_version() {
 	rm -f "${ruv_stage}/etc/ld.so.cache" "${ruv_stage}/etc/image-id"
 	preserve_sysupgrade_paths "$ruv_rom" "$ruv_upper" "$ruv_stage"
 
-	rm -rf "$ruv_upper" "$ruv_work"
-	mkdir -p "$ruv_upper" "$ruv_work"
-	if [ -d "$ruv_stage" ]; then
-		cp -a "${ruv_stage}/." "$ruv_upper/"
-		rm -rf "$ruv_stage"
+	# Old admin-based releases could have copied up passwd/shadow. Retain unrelated
+	# accounts but take root credentials from the new lower on this transition.
+	if [ -f "$ruv_rom/etc/dros-root-only" ] &&
+		{ [ ! -f "$ruv_overlay/.root-only" ] || grep -q '^admin:' "$ruv_stage/etc/passwd" 2>/dev/null; }; then
+		for db in passwd shadow group gshadow; do
+			dst="$ruv_stage/etc/$db"
+			[ -f "$dst" ] || continue
+			(umask 077; awk -F: 'NR==FNR {if ($1=="root") root=$0; next}
+				$1=="admin" {next}
+				$1=="root" {print root; next}
+				{print}' "$ruv_rom/etc/$db" "$dst" >"$dst.new")
+			cat "$dst.new" >"$dst"
+			rm -f "$dst.new" "$dst-"
+		done
+		rm -f "$ruv_stage/root/.ssh/authorized_keys" "$ruv_stage/etc/ssh/sshd_config.d/10-dros-auth.conf"
 	fi
-	printf '%s\n' "$ruv_new_id" >"$ruv_stamp"
+	printf '%s\n' "$ruv_new_id" >"$ruv_stage/.base-image-id"
+	sync
+	mv "$ruv_upper" "$ruv_prev"
+	sync
+	mv "$ruv_stage" "$ruv_upper"
+	rm -rf "$ruv_work"
+	mkdir -p "$ruv_work"
+	sync
+	rm -rf "$ruv_prev"
 }
 
 main() {
@@ -386,20 +424,8 @@ main() {
 	settle_udev
 
 	if ! mount -t ubifs -o compr=zstd "ubi0:rootfs_data" "$overlay_dir" 2>/dev/null; then
-		# Corrupted or non-UBIFS rootfs_data: shrink if full-disk, format with zstd, and mount.
-		if ! ubi_has_staging_reserve && command -v ubirmvol >/dev/null 2>&1; then
-			printf 'overlay-ubi: resizing full-disk rootfs_data to reserve 64 MiB for atomic upgrades\n' >&2
-			retry_ubi_cmd ubirmvol /dev/ubi0 -N rootfs_data
-			create_rootfs_data_vol
-			data_vol_id="$(find_ubi_vol_id rootfs_data)"
-			wait_for_path -c "/dev/ubi0_${data_vol_id}" 10 || {
-				printf 'overlay-ubi: /dev/ubi0_%s did not appear after resize\n' "$data_vol_id" >&2
-				exit 1
-			}
-		fi
-		retry_ubi_cmd mkfs.ubifs -q -x zstd -y -r "$overlay_dir" "/dev/ubi0_${data_vol_id}" || true
-		settle_udev
-		mount -t ubifs -o compr=zstd "ubi0:rootfs_data" "$overlay_dir"
+		printf 'overlay-ubi: cannot mount rootfs_data; refusing destructive recovery\n' >&2
+		exit 1
 	fi
 
 	# Mainline Linux fs/ubifs/sb.c auto-formats empty dynamic UBI volumes on mount,
@@ -418,14 +444,11 @@ main() {
 			exit 1
 		}
 		settle_udev
-		if ! mount -t ubifs -o compr=zstd "ubi0:rootfs_data" "$overlay_dir" 2>/dev/null; then
-			retry_ubi_cmd mkfs.ubifs -q -x zstd -y -r "$overlay_dir" "/dev/ubi0_${data_vol_id}" || true
-			settle_udev
-			mount -t ubifs -o compr=zstd "ubi0:rootfs_data" "$overlay_dir"
-		fi
+		mount -t ubifs -o compr=zstd "ubi0:rootfs_data" "$overlay_dir"
 	fi
 
 	reconcile_upper_version "$rom_dir" "$overlay_dir"
+	: >"$overlay_dir/.root-only"
 
 	mkdir -p "${root_target}" "${root_target}/run/initramfs/ro"
 	mount -t overlay overlay \

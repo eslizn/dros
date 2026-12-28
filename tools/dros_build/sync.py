@@ -15,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from dros_build.loader import VALID_KERNEL_CHANNELS, load_upstreams
+from dros_build.loader import VALID_KERNEL_CHANNELS, load_upstreams, stream_patch_dir
 
 PATCH_LAYERS = ("00-mainline-backports", "10-upstream-ponwrt", "20-custom")
 UPSTREAM_COMMIT_RE = re.compile(r"^X-Upstream-Commit:\s*([0-9a-fA-F]{7,40})\s*$", re.MULTILINE)
@@ -717,10 +717,49 @@ def sync_ponwrt_patches_and_dts(
     ponwrt_info = lock["upstreams"]["ponwrt"]
     ponwrt_commit = str(ponwrt_info["commit"])
     src_root = ponwrt_dir if ponwrt_dir is not None else (repo_root / "build/sources/ponwrt")
-    if ponwrt_dir is None and not (src_root / ".git").is_dir():
+    if ponwrt_dir is None:
         _clone_pinned_git("ponwrt", str(ponwrt_info["url"]), ponwrt_commit, src_root)
+    target = repo_root / "targets/airoha/an7581"
+    patches = stream_patch_dir(repo_root, "airoha/an7581", kernel_stream)
+    if not (src_root / "target/linux/airoha/dts").is_dir():
+        raise FileNotFoundError("Missing ponwrt DTS directory")
+    with tempfile.TemporaryDirectory(dir=target) as tmp:
+        stage = Path(tmp)
+        shutil.copytree(target / "dts", stage / "dts")
+        if patches.exists():
+            shutil.copytree(patches, stage / "queue")
+        result = _stage_ponwrt(
+            src_root, ponwrt_commit, kernel_stream, verify_tree, stage / "dts", stage / "queue"
+        )
+        if not result["dts_count"]:
+            raise ValueError("Empty ponwrt DTS set")
+        updates = [(stage / "dts", target / "dts")]
+        if verify_tree is not None:
+            verify_patch_queue_clean(verify_tree, stage / "queue")
+            updates.append((stage / "queue", patches))
+        moved = []
+        try:
+            for new, live in updates:
+                backup = stage / (new.name + ".old")
+                if live.exists():
+                    live.rename(backup)
+                moved.append((live, backup))
+                new.rename(live)
+        except BaseException:
+            for live, backup in reversed(moved):
+                if live.exists():
+                    shutil.rmtree(live)
+                if backup.exists():
+                    backup.rename(live)
+            raise
+        return result
+
+
+def _stage_ponwrt(
+    src_root: Path, ponwrt_commit: str, kernel_stream: str, verify_tree: Path | None,
+    dts_dst: Path, patch_out: Path,
+) -> dict[str, Any]:
     dts_src = src_root / "target/linux/airoha/dts"
-    dts_dst = repo_root / "targets/airoha/an7581/dts"
     dts_dst.mkdir(parents=True, exist_ok=True)
 
     synced_dts: list[str] = []
@@ -729,7 +768,6 @@ def sync_ponwrt_patches_and_dts(
             shutil.copy2(src, dts_dst / src.name)
             synced_dts.append(src.name)
 
-    patch_out = repo_root / "targets/airoha/an7581/patches" / kernel_stream
     gen_dir = src_root / "target/linux/generic"
     airoha_dir = src_root / f"target/linux/airoha/patches-{kernel_stream}"
 
@@ -741,7 +779,9 @@ def sync_ponwrt_patches_and_dts(
             "patches_synced": False,
         }
 
-    for layer in PATCH_LAYERS:
+    if not any(airoha_dir.glob("*.patch")):
+        raise ValueError("Missing ponwrt patch set")
+    for layer in PATCH_LAYERS[:2]:
         ldir = patch_out / layer
         ldir.mkdir(parents=True, exist_ok=True)
         for existing in ldir.glob("*.patch"):
@@ -779,62 +819,7 @@ def sync_ponwrt_patches_and_dts(
                 )
                 stats[res] = stats.get(res, 0) + 1
 
-            dts_rel = "arch/arm64/boot/dts/airoha/Makefile"
-            dts_mk = wt_path / dts_rel
-            old_bytes = dts_mk.read_bytes()
-            dts_mk.write_text(
-                "# SPDX-License-Identifier: GPL-2.0-only\n"
-                "dtb-$(CONFIG_ARCH_AIROHA) += en7581-evb.dtb\n"
-                "dtb-$(CONFIG_ARCH_AIROHA) += an7581-fiberhome-hg5382a.dtb\n"
-                "dtb-$(CONFIG_ARCH_AIROHA) += an7581-fiberhome-hg5585f-ct.dtb\n"
-                "dtb-$(CONFIG_ARCH_AIROHA) += an7581-fiberhome-hg5585f-cu.dtb\n",
-                encoding="utf-8",
-            )
-            diff_body = _diff_snapshots(wt_path, {dts_rel: old_bytes})
-            custom_hdr = (
-                "From: DROS <dros@localhost>\n"
-                "Subject: [PATCH] arm64: dts: airoha: build FiberHome HG5382A and HG5585F DTBs\n"
-                "\n"
-                "Wire an7581-fiberhome-hg5382a.dtb, an7581-fiberhome-hg5585f-ct.dtb, and\n"
-                "an7581-fiberhome-hg5585f-cu.dtb into arch/arm64/boot/dts/airoha/Makefile.\n"
-                "\n---\n"
-            )
-            custom_patch = (
-                patch_out / "20-custom" / "001-arm64-dts-airoha-build-fiberhome-dtbs.patch"
-            )
-            custom_patch.write_text(custom_hdr + diff_body, encoding="utf-8")
-
-            pcm_rel = "sound/soc/airoha/an7581-pcm.c"
-            pcm_path = wt_path / pcm_rel
-            if pcm_path.is_file():
-                pcm_old = pcm_path.read_bytes()
-                pcm_text = pcm_old.decode("utf-8", errors="replace")
-                if "\t.pcm_new = an7581_pcm_new,\n" in pcm_text:
-                    pcm_new = pcm_text.replace(
-                        "\t.pcm_new = an7581_pcm_new,\n",
-                        "\t.pcm_construct = an7581_pcm_new,\n",
-                        1,
-                    )
-                    pcm_path.write_text(pcm_new, encoding="utf-8")
-                    pcm_diff = _diff_snapshots(wt_path, {pcm_rel: pcm_old})
-                    pcm_hdr = (
-                        "From: DROS <dros@localhost>\n"
-                        "Subject: [PATCH] ASoC: airoha: use .pcm_construct for Linux 6.18 "
-                        "compatibility\n"
-                        "\n"
-                        "Upstream patch 252-v7.5-ASoC-airoha-Add-support-for-AN7581-PCM-"
-                        "driver.patch\n"
-                        "targets Linux 7.5 where snd_soc_component_driver renamed "
-                        ".pcm_construct to\n"
-                        ".pcm_new. Use .pcm_construct when building against Linux 6.18.67.\n"
-                        "\n---\n"
-                    )
-                    pcm_patch = (
-                        patch_out
-                        / "20-custom"
-                        / "002-asoc-an7581-pcm-use-pcm-construct-for-6.18.patch"
-                    )
-                    pcm_patch.write_text(pcm_hdr + pcm_diff, encoding="utf-8")
+            # 20-custom is maintained locally and verified together with the new queue.
         finally:
             _run(
                 ["git", "-C", str(verify_tree), "worktree", "remove", "--force", str(wt_path)],
@@ -951,6 +936,8 @@ def verify_patch_queue_clean(
                 ["git", "-C", str(kernel_tree), "worktree", "remove", "--force", str(wt_path)],
                 check=False,
             )
+    if not results:
+        raise ValueError(f"Empty patch queue: {target_patch_dir}")
     return results
 
 

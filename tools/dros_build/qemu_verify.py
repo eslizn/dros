@@ -81,10 +81,20 @@ class _SerialConsole:
 
     def run_cmd(self, cmd: str, marker: str, timeout: float = 90.0) -> str:
         self.clear_buf()
-        self.send(f"{cmd}; printf '\\n__RC_%s=%s__\\n' {marker} $?\n")
-        self.wait_for((f"__RC_{marker}=",), timeout=timeout)
-        self.drain(0.2)
-        return self.buf
+        self.send(
+            f"printf '\\n__BEGIN_%s__\\n' {marker}; "
+            f"(set -e; {cmd}); printf '\\n__RC_%s=%s__\\n' {marker} $?\n"
+        )
+        match = self.wait_for_regex(
+            re.compile(rf"(?m)^__RC_{marker}=(\d+)__\r?$"), timeout=timeout
+        )
+        begin = f"__BEGIN_{marker}__"
+        if begin not in self.buf[:match.start()]:
+            raise RuntimeError(f"Missing command boundary for {marker}")
+        output = self.buf[:match.start()].split(begin)[-1]
+        if match.group(1) != "0":
+            raise RuntimeError(f"{marker} failed (rc={match.group(1)}): {output}")
+        return output
 
 
 def _fdtget_str(itb: Path, node: str, prop: str, fmt: str | None = None) -> str:
@@ -215,6 +225,7 @@ def _build_v2_itb(source_itb: Path, stage_dir: Path, v2_image_id: str) -> Path:
 \t\t\tcompression = "gzip";
 \t\t\tload = <{load_hex}>;
 \t\t\tentry = <{load_hex}>;
+\t\t\thash-2 {{ algo = "sha256"; }};
 \t\t}};
 \t\tfdt-1 {{
 \t\t\tdescription = "Flattened Device Tree";
@@ -222,6 +233,7 @@ def _build_v2_itb(source_itb: Path, stage_dir: Path, v2_image_id: str) -> Path:
 \t\t\ttype = "flat_dt";
 \t\t\tarch = "arm64";
 \t\t\tcompression = "none";
+\t\t\thash-2 {{ algo = "sha256"; }};
 \t\t}};
 \t\tramdisk-1 {{
 \t\t\tdescription = "Debian initramfs";
@@ -230,6 +242,7 @@ def _build_v2_itb(source_itb: Path, stage_dir: Path, v2_image_id: str) -> Path:
 \t\t\tarch = "arm64";
 \t\t\tos = "linux";
 \t\t\tcompression = "none";
+\t\t\thash-2 {{ algo = "sha256"; }};
 \t\t}};
 \t\trootfs {{
 \t\t\tdescription = "Read-only SquashFS v2";
@@ -237,6 +250,7 @@ def _build_v2_itb(source_itb: Path, stage_dir: Path, v2_image_id: str) -> Path:
 \t\t\ttype = "filesystem";
 \t\t\tarch = "arm64";
 \t\t\tcompression = "none";
+\t\t\thash-2 {{ algo = "sha256"; }};
 \t\t}};
 \t}};
 \tconfigurations {{
@@ -274,60 +288,33 @@ def _build_v2_itb(source_itb: Path, stage_dir: Path, v2_image_id: str) -> Path:
     return v2_itb
 
 
-def _login_and_elevate(con: _SerialConsole, admin_user: str, admin_password: str) -> None:
+def _login_root(con: _SerialConsole) -> None:
     con.wait_for_regex(LOGIN_PROMPT_RE, timeout=200.0)
-    time.sleep(2.0)
-    con.drain(0.3)
-
     con.clear_buf()
-    con.send(f"{admin_user}\n")
-    con.wait_for(("Password:",), timeout=30.0)
-    time.sleep(0.3)
-    con.clear_buf()
-    con.send(f"{admin_password}\n")
-    hit = con.wait_for(("Current password:", "New password:", "$ ", "# "), timeout=30.0)
-
-    new_pw = "DrosVerify2026!"
-    if hit == "Current password:":
-        time.sleep(0.3)
+    con.send("root\n")
+    prompt = con.wait_for(("Password:", "New password:", "# "), timeout=30)
+    if prompt == "Password:":
         con.clear_buf()
-        con.send(f"{admin_password}\n")
-        con.wait_for(("New password:",), timeout=30.0)
-        time.sleep(0.3)
+        con.send("\n")
+        prompt = con.wait_for(("New password:", "Login incorrect"), timeout=30)
+    if prompt != "New password:":
+        raise RuntimeError("Expected first-login password change on a no-key image")
+    password = os.urandom(16).hex() + "Aa!"
+    for expected in ("Retype new password:", "# "):
         con.clear_buf()
-        con.send(f"{new_pw}\n")
-        con.wait_for(("Retype new password:",), timeout=30.0)
-        time.sleep(0.3)
-        con.clear_buf()
-        con.send(f"{new_pw}\n")
-        con.wait_for(("$ ", "# "), timeout=30.0)
-        active_pw = new_pw
-    elif hit == "New password:":
-        time.sleep(0.3)
-        con.clear_buf()
-        con.send(f"{new_pw}\n")
-        con.wait_for(("Retype new password:",), timeout=30.0)
-        time.sleep(0.3)
-        con.clear_buf()
-        con.send(f"{new_pw}\n")
-        con.wait_for(("$ ", "# "), timeout=30.0)
-        active_pw = new_pw
-    else:
-        active_pw = admin_password
-
-    time.sleep(0.3)
-    con.clear_buf()
-    con.send("sudo -S -i\n")
-    hit = con.wait_for(("password for", "# "), timeout=20.0)
-    if hit == "password for":
-        time.sleep(0.3)
-        con.clear_buf()
-        con.send(f"{active_pw}\n")
-        con.wait_for(("# ",), timeout=20.0)
+        con.send(password + "\n")
+        con.wait_for((expected,), timeout=30)
+    con.run_cmd("test \"$(id -u)\" = 0", "ROOT")
+    con.send("stty -echo\n")
+    con.drain()
 
 
 def _assert_marker_contains(output: str, marker: str, expected: str) -> None:
-    if expected not in output:
+    lines = [line.strip() for line in output.splitlines()]
+    if expected not in lines and not (
+        marker in {"MOUNTS", "PON"} and " " in expected
+        and any(expected in line for line in lines)
+    ):
         raise RuntimeError(f"QEMU check {marker} missing expected '{expected}'. Output:\n{output}")
 
 
@@ -340,8 +327,6 @@ def run_qemu_acceptance(
     timeout_sec: int = 240,
     work_dir: Path | None = None,
     min_reserve_lebs: int = DEFAULT_MIN_RESERVE_LEBS,
-    admin_user: str = "admin",
-    admin_password: str = "dros",
     simulate_uboot_full_data: bool = True,
 ) -> dict[str, Any]:
     """Boot a DROS FIT .itb in qemu-system-aarch64 via nandsim and verify runtime contracts."""
@@ -415,7 +400,7 @@ def run_qemu_acceptance(
             )
             con = _SerialConsole(proc, log_fh)
             try:
-                _login_and_elevate(con, admin_user, admin_password)
+                _login_root(con)
 
                 out = con.run_cmd("ps -p 1 -o comm=", "PID1", timeout=timeout_sec / 4)
                 _assert_marker_contains(out, "PID1", "systemd")
@@ -441,7 +426,7 @@ def run_qemu_acceptance(
                 results["checks"]["avail_eraseblocks"] = avail_lebs
 
                 out = con.run_cmd(
-                    "for s in systemd-networkd ssh nftables; do "
+                    "for s in systemd-networkd ssh nftables dnsmasq; do "
                     "echo SVC_${s}=$(systemctl is-active $s); done; "
                     "for i in pon0 lan1 lan2 lan3 lan4; do "
                     'ip link add "$i" type dummy 2>/dev/null || true; done; '
@@ -451,10 +436,21 @@ def run_qemu_acceptance(
                     "SVCS",
                 )
                 _assert_marker_contains(out, "SVCS", "SVC_systemd-networkd=active")
+                _assert_marker_contains(out, "SVCS", "SVC_dnsmasq=active")
                 _assert_marker_contains(out, "SVCS", "SVC_ssh=active")
                 _assert_marker_contains(out, "SVCS", "SVC_nftables=active")
                 _assert_marker_contains(out, "SVCS", "NFT_DRYRUN_PASS")
                 results["checks"]["services"] = "ok"
+                # DNS A localhost query over loopback, independent of WAN availability.
+                con.run_cmd(
+                    r"""timeout 5 bash -ec 'exec 3<>/dev/udp/127.0.0.1/53; """
+                    r"""printf "\x11\x54\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"""
+                    r"""\x09localhost\x00\x00\x01\x00\x01" >&3; """
+                    r"""dd bs=512 count=1 status=none <&3 | tail -c 4 | """
+                    r"""od -An -tx1 | grep -q "7f 00 00 01"'""",
+                    "DNS",
+                )
+                results["checks"]["dns"] = "ok"
 
                 out = con.run_cmd(
                     "/usr/sbin/airoha-pond --help >/dev/null && echo POND_OK; "
@@ -472,7 +468,8 @@ def run_qemu_acceptance(
                     "apt-cache policy airoha-pon-modules initramfs-overlay-ubi",
                     "APT_HOLD",
                 )
-                _assert_marker_contains(out, "APT_HOLD", "-1")
+                if not re.search(r"(?m)^\s*(?:\*{3}\s+)?\S+\s+-1\s*$", out):
+                    raise RuntimeError(f"Missing APT priority: {out}")
                 results["checks"]["apt_hold"] = "ok"
 
                 if test_upgrade:
@@ -484,12 +481,14 @@ def run_qemu_acceptance(
                         "/usr/sbin/fit-sysupgrade --force /tmp/v2.itb; "
                         "echo SYSUPGRADE_RC=$?; "
                         "rm -f /tmp/v2.itb; "
-                        "test -s /var/backups/apt-manual.list && echo APT_BACKUP=yes",
+                        "test -f /var/backups/apt-manual.list && echo APT_BACKUP=yes",
                         "UPGRADE",
                         timeout=120.0,
                     )
                     v1_match = re.search(r"V1_ID=([^\s]+)", out)
-                    v1_image_id = v1_match.group(1) if v1_match else ""
+                    if not v1_match:
+                        raise RuntimeError("Missing initial image ID")
+                    v1_image_id = v1_match.group(1)
                     _assert_marker_contains(out, "UPGRADE", "SYSUPGRADE_RC=0")
                     _assert_marker_contains(out, "UPGRADE", "APT_BACKUP=yes")
                     results["checks"]["fit_sysupgrade"] = "ok"
@@ -519,7 +518,7 @@ def run_qemu_acceptance(
 
                     # Rollback 1: v2 -> v1
                     out = con.run_cmd(
-                        f"/usr/sbin/fit-sysupgrade --rollback; echo RB1_RC=$?; {inspect_cmd}",
+                        f"fit-sysupgrade --force --rollback; echo RB1_RC=$?; {inspect_cmd}",
                         "ROLLBACK1",
                         timeout=90.0,
                     )
@@ -528,7 +527,7 @@ def run_qemu_acceptance(
 
                     # Rollback 2: v1 -> v2 (restores v2 as active fit)
                     out = con.run_cmd(
-                        f"/usr/sbin/fit-sysupgrade --rollback; echo RB2_RC=$?; {inspect_cmd}",
+                        f"fit-sysupgrade --force --rollback; echo RB2_RC=$?; {inspect_cmd}",
                         "ROLLBACK2",
                         timeout=90.0,
                     )

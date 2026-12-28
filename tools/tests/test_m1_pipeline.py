@@ -407,7 +407,7 @@ def test_rootfs_package_selection_and_hooks(tmp_path: Path) -> None:
         extracted_initramfs=tmp_path / "initrd.cpio.xz",
         ssh_authorized_keys="",
     )
-    assert "chage -d 0 admin" in cust_pw
+    assert "chage -d 0 root" in cust_pw
 
 
 def test_pack_fit_image_alignment_and_gates(tmp_path: Path) -> None:

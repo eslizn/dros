@@ -11,12 +11,25 @@ if [ ! -r "$LIST_FILE" ]; then
 	exit 1
 fi
 
-pkgs="$(grep -Ev '^[[:space:]]*(#|$)' "$LIST_FILE" | tr '\n' ' ' || true)"
-if [ -z "$pkgs" ]; then
-	printf 'apt-restore-packages: package list %s is empty\n' "$LIST_FILE"
-	exit 0
-fi
-
+set --
+while IFS= read -r pkg || [ -n "$pkg" ]; do
+	case "$pkg" in
+	""|"#"*|linux-image-*|linux-headers-*|airoha-*|fit-ubi-upgrade|initramfs-overlay-ubi) continue ;;
+	-*|*[!a-z0-9.+:-]*) printf 'Skipping invalid package: %s\n' "$pkg" >&2; continue ;;
+	esac
+	if [ -f /usr/lib/dros-base-packages ] && grep -Fxq "$pkg" /usr/lib/dros-base-packages; then
+		continue
+	fi
+	set -- "$@" "$pkg"
+done <"$LIST_FILE"
+[ "$#" -gt 0 ] || exit 0
 apt-get update
-# shellcheck disable=SC2086
-apt-get install -y $pkgs
+for pkg do
+	shift
+	if LC_ALL=C apt-cache policy "$pkg" | grep -Eq 'Candidate: [0-9]'; then
+		set -- "$@" "$pkg"
+	else
+		printf 'Skipping unavailable package: %s\n' "$pkg" >&2
+	fi
+done
+[ "$#" -eq 0 ] || apt-get install -y -- "$@"

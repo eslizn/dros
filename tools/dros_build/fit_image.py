@@ -92,7 +92,7 @@ def render_its(
 \t\t\t\talgo = "crc32";
 \t\t\t}};
 \t\t\thash-2 {{
-\t\t\t\talgo = "sha1";
+\t\t\t\talgo = "sha256";
 \t\t\t}};
 \t\t}};
 
@@ -106,7 +106,7 @@ def render_its(
 \t\t\t\talgo = "crc32";
 \t\t\t}};
 \t\t\thash-2 {{
-\t\t\t\talgo = "sha1";
+\t\t\t\talgo = "sha256";
 \t\t\t}};
 \t\t}};
 
@@ -121,7 +121,7 @@ def render_its(
 \t\t\t\talgo = "crc32";
 \t\t\t}};
 \t\t\thash-2 {{
-\t\t\t\talgo = "sha1";
+\t\t\t\talgo = "sha256";
 \t\t\t}};
 \t\t}};
 
@@ -135,7 +135,7 @@ def render_its(
 \t\t\t\talgo = "crc32";
 \t\t\t}};
 \t\t\thash-2 {{
-\t\t\t\talgo = "sha1";
+\t\t\t\talgo = "sha256";
 \t\t\t}};
 \t\t}};
 \t}};

@@ -29,7 +29,7 @@ jobs:
       - name: Install validation tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y shellcheck
+          sudo apt-get install -y shellcheck device-tree-compiler u-boot-tools
           python3 -m pip install --upgrade pip
           python3 -m pip install "PyYAML>=6.0" pytest ruff
 
@@ -141,6 +141,7 @@ jobs:
         run: |
           PYTHONPATH=tools python3 -m dros_build build kernel \
             --kernel-stream "${{ matrix.kernel_stream }}" \
+            --target "${{ matrix.target }}" \
             --arch "${{ matrix.arch }}" \
             --cross-compile "${{ steps.meta.outputs.cross_compile }}"
 
@@ -155,6 +156,7 @@ jobs:
             build/kernel/artifacts
             build/debs/kernel
             build/debs/userspace
+            build/sources/linux-firmware/mediatek/*.bin
           if-no-files-found: error
 
   build-image:

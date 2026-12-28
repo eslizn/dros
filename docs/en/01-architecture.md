@@ -150,5 +150,5 @@ Linux `nf_flow_table` requires every interface in `devices = { ... }` to exist w
 ### 5.5 Headless First-Boot Network & SSH Security Policy
 - **Default LAN**: `br-lan` is configured as `192.168.1.1/24` with `systemd-networkd`'s built-in `DHCPServer=yes` so devices are reachable immediately after flashing without a serial cable.
 - **SSH provisioning**:
-  - When `SSH_AUTHORIZED_KEYS` is supplied at build time, keys are installed into `admin`'s `authorized_keys` and password auth is disabled via `/etc/ssh/sshd_config.d/10-dros-auth.conf`.
-  - Without injected keys, `admin` defaults to password `dros` with `chage -d 0`, forcing a password change on first SSH or console login.
+  - When `SSH_AUTHORIZED_KEYS` is supplied at build time, keys are installed into `root`'s `authorized_keys` and password auth is disabled via `/etc/ssh/sshd_config.d/10-dros-auth.conf`.
+  - Without keys, root starts with an empty password and mandatory first-login rotation. Use an isolated LAN; see the operations guide.

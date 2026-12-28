@@ -148,5 +148,5 @@ Linux `nf_flow_table` 要求 `devices = { ... }` 列出存在的底层接口。�
 ### 5.5 无串口开箱网络与 SSH 首启安全策略
 - **默认 LAN**：`br-lan` 默认配置为 `192.168.1.1/24`，并由 `systemd-networkd` 内置 `DHCPServer=yes` 下发地址（避免刷机后无控制台失联）。
 - **SSH 注入策略**：
-  - 构建期传入 `SSH_AUTHORIZED_KEYS` 时，自动写入管理账户 `authorized_keys` 并通过 `/etc/ssh/sshd_config.d/10-dros-auth.conf` 禁用密码登录；
-  - 未传入公钥时，提供默认管理账户并强制执行 `chage -d 0`，保证首次 SSH 登录必须立即修改密码。
+  - 构建期传入 `SSH_AUTHORIZED_KEYS` 时，自动写入 root 的 `authorized_keys` 并通过 `/etc/ssh/sshd_config.d/10-dros-auth.conf` 禁用密码登录；
+  - 无公钥时仅在默认 LAN 允许 root 空密码 SSH 首登，强制立即修改密码；务必隔离直连。

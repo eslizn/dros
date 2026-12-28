@@ -42,35 +42,35 @@
 ### 3.1 Login & Default Network
 - `br-lan` defaults to **`192.168.1.1/24`** with `systemd-networkd`'s built-in DHCPv4 server enabled.
 - **SSH access**:
-  - If `SSH_AUTHORIZED_KEYS` was supplied at build time: sign in as `admin@192.168.1.1` with your key (password login disabled).
-  - Otherwise: default account `admin`, initial password `dros`, with **forced password change on first login** (`chage -d 0`), using `sudo` for root.
+  - If `SSH_AUTHORIZED_KEYS` was supplied at build time: sign in as `root@192.168.1.1` with your key (password login disabled).
+  - Otherwise, connect directly on an isolated LAN with `ssh -tt root@192.168.1.1`. The initial password is empty and must be changed immediately. Only clients on `192.168.1.0/24` connecting to `192.168.1.1` can use empty-password SSH. Reconnect after changing it. Anyone on that LAN may claim first login. Upgrading from admin-based images disables admin and uses the new root credentials. Host keys are generated per device.
 - Keep `MACAddressPolicy=none` in `20-br-lan.netdev` so `systemd-networkd` does not synthesize a random bridge MAC and break Airoha NPU PPE offload.
 
 ### 3.2 Configuring xPON Registration (`/etc/pon/pon.conf`)
 1. Edit `/etc/pon/pon.conf` with your ISP's mode (`xgpon`, `xgspon`, `epon-10g-1g`, or `epon-10g-10g`), `serial_number`, `registration_id`, `loid` / `loid_password`, etc.
 2. Enable and start the two-stage unit:
    ```sh
-   sudo systemctl enable --now airoha-pond@line0
-   sudo journalctl -u airoha-pond@line0 -f
+   systemctl enable --now airoha-pond@line0
+   journalctl -u airoha-pond@line0 -f
    ```
    > The service runs `/usr/libexec/pon-line-init line0` first (`ponctl` configures mode/identity and brings up `omci0`/`oam0`), then starts `airoha-pond --config /etc/pon/pon.conf --line line0`.
 3. Inspect optical power and registration state:
    ```sh
-   sudo pondctl status --line line0
-   sudo pondctl datapath --line line0
+   ponctl --device pon0 status
+   ponctl --device pon0 data-path
    ```
 
 ### 3.3 Internet VLAN, PPPoE & Hardware Offload
-- **VLAN subinterface** (e.g. VLAN 41): Add `30-pon0.41.netdev` and `31-pon0.41.network` under `/etc/systemd/network/` attached to `pon0`, then run `sudo networkctl reload`.
+- **VLAN subinterface** (e.g. VLAN 41): Add `30-pon0.41.netdev` and `31-pon0.41.network` under `/etc/systemd/network/` attached to `pon0`, then run `networkctl reload`.
 - **PPPoE**: Configure standard Debian `ppp` files `/etc/ppp/peers/provider` and `/etc/ppp/chap-secrets`, then use `pon provider` / `poff` or `ppp@provider.service`.
 - **Hardware offload check**:
   - `/etc/nftables.conf` enables `flowtable` `flags offload` on wired ports `{ pon0, lan1, lan2, lan3, lan4 }` (using built-in keyword `icmpv6`).
   - On `HG5585F`, `hostapd` invokes `/usr/libexec/nft-flowtable-wlan-hook wlan0 wlan1` to enroll wireless interfaces dynamically (ensure `/etc/modprobe.d/mt7915e.conf` sets `options mt7915e wed_enable=Y npu_enable=1`).
-  - Run `sudo nft list flowtables` to confirm active offloaded interfaces.
+  - Run `nft list flowtables` to confirm active offloaded interfaces.
 
 ### 3.4 Online `apt` Packages & Kernel Protection
 ```sh
-sudo apt update && sudo apt install -y tcpdump iperf3
+apt update && apt install -y tcpdump iperf3
 ```
 - `02compress-indexes` and `01nodoc` keep `apt update` indexes around ~14 MiB on disk and automatically exclude man/doc/locale bloat on new installs.
 - `00-hold-kernel` pins `linux-image-*`, `airoha-pon-modules`, `airoha-mt76-modules`, and `initramfs-overlay-ubi` at `Pin-Priority: -1` so `apt upgrade` never drifts out of sync with the kernel inside `fit`.
@@ -81,28 +81,28 @@ sudo apt update && sudo apt install -y tcpdump iperf3
 
 ### 4.1 Routine Online Upgrade (Preserves Config & Whitelist)
 ```sh
-sudo fit-sysupgrade /tmp/dros-trixie-6.18-fiberhome_hg5382a.itb
-sudo reboot
+fit-sysupgrade /tmp/dros-trixie-6.18-fiberhome_hg5382a.itb
+reboot
 ```
-- Enforces the `<= 58 MiB` ceiling, verifies FIT `/images/kernel-1` and `/images/rootfs` nodes, and rejects mismatched DT `compatible` strings.
-- Exports `apt-mark showmanual` to `/var/backups/apt-manual.list` before flashing.
+- Before flashing, validate the board, all four component ranges and checksums, then compare staged bytes with the source before swapping. Checksums are not signatures; use trusted images only.
+- Saves manually installed packages minus the image baseline to `/var/backups/apt-manual.list`.
 - Stages the new image into `fit.new`, settles `udev`, and runs **`ubirename /dev/ubi0 fit fit.old fit.new fit`** atomically (no `ubiblock` `-EBUSY`).
 - On the next boot, `overlay-ubi` detects the new `/etc/image-id`, preserves `/etc`, `/root`, `/home`, and `/etc/sysupgrade.conf` entries, and purges stale `/usr`, `/lib`, and `/var/lib/dpkg` layers. Reinstall prior third-party packages anytime with:
   ```sh
-  sudo apt-restore-packages
+  apt-restore-packages
   ```
 
 ### 4.2 One-Command Atomic Rollback (`--rollback`)
 If a new image boots with issues, swap straight back to `fit.old` without re-uploading anything:
 ```sh
-sudo fit-sysupgrade --rollback
-sudo reboot
+fit-sysupgrade --rollback
+reboot
 ```
 > `--rollback` validates that `fit.old` holds a valid FIT `/images/rootfs` node, then atomically swaps `fit` and `fit.old` via `ubirename /dev/ubi0 fit fit.old fit.old fit` (running `--rollback` again toggles back).
 
 ### 4.3 Reclaiming the `64 MiB` Reserve on Legacy Full-Disk Installs / Factory Reset
 If an older install filled 100% of `ubi0` with `rootfs_data` and `fit-sysupgrade` reports `insufficient free PEBs`:
-- **Option A (CLI reset + auto-resize)**: Back up `/etc`, then run `sudo fit-sysupgrade -n <image.itb>` (or create `/run/overlay/.factory-reset` and reboot). `overlay-ubi` recreates `rootfs_data` with the `64 MiB` reserve on next boot.
+- **Option A (destructive reset)**: Back up all user data, then run `touch /run/overlay/.factory-reset && sync && reboot`. Once the reserve exists, retry the upgrade. A failed `fit-sysupgrade -n` no longer schedules a reset.
 - **Option B (keep config)**: Flash the new `.itb` directly through `uboot-an758x` Web Recovery (`http://192.168.0.1/`).
 
 ---

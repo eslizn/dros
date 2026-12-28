@@ -26,7 +26,7 @@ Environment overrides:
   DROS_SUITES          Space-separated Debian suites (default: "trixie bookworm")
   DROS_BOARDS          Space-separated board IDs
   DROS_VERIFY_QEMU     Set to 1 to run QEMU nandsim verification after each image
-  SSH_AUTHORIZED_KEYS     Optional SSH public key(s) injected into admin authorized_keys
+  SSH_AUTHORIZED_KEYS     Optional SSH public key(s) injected into root authorized_keys
 EOF
 }
 

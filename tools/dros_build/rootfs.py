@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shlex
@@ -14,7 +15,7 @@ from typing import Any
 import yaml
 
 from dros_build.fit_image import FitPackResult, pack_fit_image
-from dros_build.loader import load_all_boards, load_matrix
+from dros_build.loader import load_all_boards, load_matrix, load_upstreams
 from dros_build.models import ResolvedBoard
 
 DEBIAN_KEYRING = Path("/usr/share/keyrings/debian-archive-keyring.gpg")
@@ -26,6 +27,7 @@ ENABLE_SERVICES = (
     "systemd-timesyncd.service",
     "nftables.service",
     "ssh.service",
+    "dnsmasq.service",
 )
 
 
@@ -272,11 +274,10 @@ def _render_customize_script(
         for fw_name in MT7916_KEEP_FILES:
             src_fw = mt7916_fw_src / fw_name
             lines.append(
-                f'if [ ! -f "$ROOT/lib/firmware/mediatek/{fw_name}" ] '
-                f"&& [ -f {q(str(src_fw))} ]; then "
                 f'cp --no-preserve=ownership {q(str(src_fw))} '
-                f'"$ROOT/lib/firmware/mediatek/{fw_name}"; fi'
+                f'"$ROOT/lib/firmware/mediatek/{fw_name}"'
             )
+            lines.append(f'test -s "$ROOT/lib/firmware/mediatek/{fw_name}"')
         lines.append("")
 
     lines.append("# 6. Apply board-enabled feature rootfs overlays.")
@@ -298,35 +299,46 @@ def _render_customize_script(
             f'printf "%s\\n" {q(image_id)} >"$ROOT/etc/image-id"',
             "",
             "# 8. Headless SSH provisioning.",
-            'chroot "$ROOT" sh -c "id -u admin >/dev/null 2>&1 || '
-            'useradd -m -s /bin/bash -G sudo admin"',
+            'rm -f "$ROOT"/etc/ssh/ssh_host_*',
+            'mkdir -p "$ROOT/etc/dnsmasq.d"',
+            'touch "$ROOT/etc/dros-root-only"',
+            'chroot "$ROOT" apt-mark showmanual | '
+            'LC_ALL=C sort -u >"$ROOT/usr/lib/dros-base-packages"',
             'mkdir -p "$ROOT/etc/ssh/sshd_config.d"',
         ]
     )
 
     if ssh_authorized_keys.strip():
-        keys_b64 = ssh_authorized_keys.strip()
+        keys = ssh_authorized_keys.strip()
         lines.extend(
             [
-                'mkdir -p "$ROOT/home/admin/.ssh"',
-                'chmod 0700 "$ROOT/home/admin/.ssh"',
-                f'printf "%s\\n" {q(keys_b64)} >"$ROOT/home/admin/.ssh/authorized_keys"',
-                'chmod 0600 "$ROOT/home/admin/.ssh/authorized_keys"',
-                'chroot "$ROOT" chown -R admin:admin /home/admin/.ssh',
+                'mkdir -p "$ROOT/root/.ssh"',
+                'chmod 0700 "$ROOT/root/.ssh"',
+                f'printf "%s\\n" {q(keys)} >"$ROOT/root/.ssh/authorized_keys"',
+                'chmod 0600 "$ROOT/root/.ssh/authorized_keys"',
+                'chroot "$ROOT" chown -R root:root /root/.ssh',
                 'cat >"$ROOT/etc/ssh/sshd_config.d/10-dros-auth.conf" <<\'EOF\'',
                 "PasswordAuthentication no",
                 "KbdInteractiveAuthentication no",
-                "PermitRootLogin no",
+                "PermitRootLogin prohibit-password",
                 "EOF",
             ]
         )
     else:
         lines.extend(
             [
-                'printf "admin:dros\\n" | chroot "$ROOT" chpasswd',
-                'chroot "$ROOT" chage -d 0 admin',
+                'chroot "$ROOT" passwd -d root',
+                'chroot "$ROOT" chage -d 0 root',
                 'cat >"$ROOT/etc/ssh/sshd_config.d/10-dros-auth.conf" <<\'EOF\'',
-                "PermitRootLogin no",
+                "PermitRootLogin yes",
+                "PasswordAuthentication yes",
+                "PermitEmptyPasswords no",
+                "EOF",
+                # Match blocks must follow all global directives, not be in an early Include.
+                'cat >>"$ROOT/etc/ssh/sshd_config" <<\'EOF\'',
+                "",
+                "Match User root LocalAddress 192.168.1.1 Address 192.168.1.0/24",
+                "    PermitEmptyPasswords yes",
                 "EOF",
             ]
         )
@@ -433,6 +445,14 @@ def build_board_image(
         if not path.is_file():
             raise FileNotFoundError(f"Required kernel artifact missing: {path}")
 
+    if "wifi-mt7916-wed" in board.capabilities:
+        hashes = load_upstreams(repo_root)["upstreams"]["linux-firmware"]["files"]
+        for name in MT7916_KEEP_FILES:
+            relative = f"mediatek/{name}"
+            source = repo_root / "build/sources/linux-firmware" / relative
+            if hashlib.sha256(source.read_bytes()).hexdigest() != hashes[relative]:
+                raise ValueError(f"Firmware checksum mismatch: {relative}")
+
     keys_val = (
         os.environ.get("SSH_AUTHORIZED_KEYS", "")
         if ssh_authorized_keys is None
@@ -444,7 +464,7 @@ def build_board_image(
         kernel_deb_dir=k_debs,
         userspace_deb_dir=u_debs,
         kernel_stream=kernel_stream,
-        include_sudo=True,
+        include_sudo=False,
     )
 
     resolved_image_id = image_id or _default_image_id(suite, kernel_stream, board.id)

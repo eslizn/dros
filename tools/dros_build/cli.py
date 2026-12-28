@@ -19,6 +19,7 @@ from dros_build.loader import (
     build_matrix_plan,
     find_repo_root,
     load_all_boards,
+    stream_patch_dir,
     validate_repo,
 )
 from dros_build.packages_deb import build_userspace_packages
@@ -256,8 +257,7 @@ def _cmd_upstream_verify_patches(args: argparse.Namespace) -> int:
         if args.kernel_tree
         else (repo_root / "build" / "sources" / "patch-verify-tree")
     )
-    target_parts = Path(args.target)
-    patch_dir = repo_root / "targets" / target_parts / "patches" / args.kernel_stream
+    patch_dir = stream_patch_dir(repo_root, args.target, args.kernel_stream)
     results = verify_patch_queue_clean(kernel_tree, patch_dir, base_ref=args.base_ref)
     if args.json:
         print(json.dumps(results, indent=2))
@@ -271,6 +271,7 @@ def _cmd_build_kernel(args: argparse.Namespace) -> int:
     result = build_all_kernel_artifacts(
         repo_root,
         kernel_version=args.kernel_version,
+        target=args.target,
         kernel_stream=args.kernel_stream,
         arch=args.arch,
         cross_compile=args.cross_compile,
@@ -462,6 +463,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override locked kernel version from upstreams.lock.yaml",
     )
     p_bk.add_argument("--kernel-stream", default="6.18")
+    p_bk.add_argument("--target", help="Enabled family/subtarget to compile")
     p_bk.add_argument("--arch", default=DEFAULT_ARCH)
     p_bk.add_argument("--cross-compile", default=DEFAULT_CROSS_COMPILE)
     p_bk.add_argument("--jobs", type=int, default=None)

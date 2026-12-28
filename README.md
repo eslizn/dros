@@ -6,6 +6,8 @@
 
 DROS 基于官方 Debian（Debian 12 `bookworm` 与 Debian 13 `trixie`）构建，完整保留 `glibc`、`systemd` (PID 1)、`apt`/`dpkg`、标准 `initramfs-tools` 与 `openssh-server` 生态，以 `49–55 MiB` 的防掉电单包 FIT（`.itb`）镜像提供光猫接入、硬件流表卸载、安全在线升级与一键回滚，并可与 [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x) 无缝互刷。
 
+> **首次登录**：建议构建时注入 `SSH_AUTHORIZED_KEYS`。否则请隔离直连，执行 `ssh -tt root@192.168.1.1`，空密码首登后立即强制改密。同一 LAN 的其他人也能抢先登录。
+
 ---
 
 ## 核心能力

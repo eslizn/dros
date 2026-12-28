@@ -62,6 +62,60 @@ retry_ubi_cmd() {
 	return 1
 }
 
+invalid_fit() {
+	printf 'fit-sysupgrade: invalid FIT: %s\n' "$*" >&2
+	exit 1
+}
+
+# Check the actual external data, not just the FDT header. Hashes detect corruption,
+# not publisher identity. Legacy DROS images use SHA-1 in hash-2.
+validate_fit() {
+	header=$1
+	payload=$2
+	limit=$3
+	cfg=/configurations/config-1
+	[ "$(fdtget "$header" /configurations default)" = config-1 ] || invalid_fit configuration
+	compat="$(fdtget "$header" "$cfg" compatible)" || invalid_fit compatible
+	[ -n "$compat" ] || invalid_fit compatible
+	if [ "$FORCE" -ne 1 ]; then
+		[ -r /proc/device-tree/compatible ] || invalid_fit "unknown device"
+		board="$(tr '\0' '\n' </proc/device-tree/compatible | head -n 1)"
+		[ "$board" = "$compat" ] || invalid_fit "board mismatch"
+	fi
+	end=4096
+	for kind in kernel fdt ramdisk rootfs; do
+		case "$kind" in
+		kernel) type=kernel ;;
+		fdt) type=flat_dt ;;
+		ramdisk) type=ramdisk ;;
+		rootfs) type=filesystem ;;
+		esac
+		if [ "$kind" = rootfs ]; then
+			name=rootfs
+		else
+			name="$(fdtget "$header" "$cfg" "$kind")" || invalid_fit "$kind"
+			[ "$name" = "$kind-1" ] || invalid_fit "$kind reference"
+		fi
+		node="/images/$name"
+		[ "$(fdtget "$header" "$node" type)" = "$type" ] || invalid_fit "$name type"
+		pos="$(fdtget -t u "$header" "$node" data-position)" || invalid_fit offset
+		len="$(fdtget -t u "$header" "$node" data-size)" || invalid_fit size
+		case "$pos$len" in *[!0-9]*) invalid_fit range ;; esac
+		if [ "$pos" -lt "$end" ] || [ "$((pos % 4096))" != 0 ] ||
+			[ "$len" -le 0 ] || [ "$((pos + len))" -gt "$limit" ]; then
+			invalid_fit "$name bounds"
+		fi
+		end=$((pos + len))
+		algo="$(fdtget "$header" "$node/hash-2" algo)" || invalid_fit hash
+		case "$algo" in sha256|sha1) ;; *) invalid_fit algorithm ;; esac
+		expected="$(fdtget -t bx "$header" "$node/hash-2" value | awk '{
+			for(i=1;i<=NF;i++) printf "%s%s", length($i)==1?"0":"", $i
+		}')"
+		actual="$(dd if="$payload" bs=4096 skip=$((pos / 4096)) count="$len" iflag=count_bytes status=none | "${algo}sum")"
+		[ "${actual%% *}" = "$expected" ] || invalid_fit "$name checksum"
+	done
+}
+
 do_rollback() {
 	rb_fit_id="$(find_ubi_vol_id fit || true)"
 	rb_old_id="$(find_ubi_vol_id fit.old || true)"
@@ -86,12 +140,7 @@ do_rollback() {
 		printf 'fit-sysupgrade: failed to read header from %s\n' "$rb_old_dev" >&2
 		exit 1
 	}
-	if ! fdtget "$rb_hdr" /images/rootfs data-size >/dev/null 2>&1; then
-		rm -f "$rb_hdr"
-		printf 'fit-sysupgrade: fit.old (%s) does not contain a valid FIT /images/rootfs node\n' \
-			"$rb_old_dev" >&2
-		exit 1
-	fi
+	validate_fit "$rb_hdr" "$rb_old_dev" "$MAX_FIT_BYTES"
 	rm -f "$rb_hdr"
 
 	retry_ubi_cmd ubirename /dev/ubi0 fit fit.old fit.old fit
@@ -147,28 +196,8 @@ if [ "$img_size" -le 0 ] || [ "$img_size" -gt "$MAX_FIT_BYTES" ]; then
 	exit 1
 fi
 
-# Verify FIT header structure contains kernel (/images/kernel-1 or /images/kernel) and /images/rootfs.
-if ! fdtget "$IMAGE" /images/kernel-1 type >/dev/null 2>&1; then
-	fdtget "$IMAGE" /images/kernel type >/dev/null
-fi
-fdtget "$IMAGE" /images/rootfs data-position >/dev/null
-fdtget "$IMAGE" /images/rootfs data-size >/dev/null
-
-# Verify board compatible matches current device tree unless explicitly forced.
-if [ "$FORCE" -ne 1 ] && [ -r /proc/device-tree/compatible ]; then
-	board_compat="$(tr '\0' '\n' </proc/device-tree/compatible | head -n 1)"
-	fit_compat="$(fdtget "$IMAGE" /configurations/config-1 compatible 2>/dev/null || true)"
-	if [ -n "$fit_compat" ] && [ -n "$board_compat" ]; then
-		case " $fit_compat " in
-		*" $board_compat "*) ;;
-		*)
-			printf 'fit-sysupgrade: image compatible (%s) does not match board (%s)\n' \
-				"$fit_compat" "$board_compat" >&2
-			exit 1
-			;;
-		esac
-	fi
-fi
+validate_fit "$IMAGE" "$IMAGE" "$img_size"
+image_hash="$(sha256sum <"$IMAGE")"
 
 # Locate UBI "fit" volume without hardcoding volume number.
 fit_vol_id="$(find_ubi_vol_id fit || true)"
@@ -183,12 +212,14 @@ fit_vol_dev=""
 # Archive manually installed apt packages so user can run `apt-restore-packages` after upgrade.
 if command -v apt-mark >/dev/null 2>&1; then
 	mkdir -p /var/backups
-	apt-mark showmanual | sort -u >/var/backups/apt-manual.list.tmp
+	apt-mark showmanual >/var/backups/apt-manual.raw
+	LC_ALL=C sort -u /var/backups/apt-manual.raw >/var/backups/apt-manual.list.tmp
+	rm -f /var/backups/apt-manual.raw
+	if [ -r /usr/lib/dros-base-packages ]; then
+		LC_ALL=C comm -23 /var/backups/apt-manual.list.tmp /usr/lib/dros-base-packages >/var/backups/apt-manual.diff
+		mv /var/backups/apt-manual.diff /var/backups/apt-manual.list.tmp
+	fi
 	mv /var/backups/apt-manual.list.tmp /var/backups/apt-manual.list
-fi
-
-if [ "$RESET_DATA" -eq 1 ] && [ -d /run/overlay ]; then
-	touch /run/overlay/.factory-reset
 fi
 
 ubiblk_dev="/dev/ubiblock0_${fit_vol_id}"
@@ -204,7 +235,7 @@ if [ -b "$ubiblk_dev" ] && command -v ubirename >/dev/null 2>&1; then
 		retry_ubi_cmd ubirmvol /dev/ubi0 -N fit.new
 	fi
 	ubimkvol /dev/ubi0 -N fit.new -s "$img_size" || {
-		printf 'fit-sysupgrade: insufficient free PEBs on ubi0 to stage fit.new (%s bytes); run "fit-sysupgrade -n" to factory-reset/resize rootfs_data on next boot or flash via U-Boot Web Recovery\n' \
+		printf 'fit-sysupgrade: insufficient free PEBs on ubi0 to stage fit.new (%s bytes); back up data and use U-Boot recovery; fit-sysupgrade -n also requires staging space\n' \
 			"$img_size" >&2
 		exit 1
 	}
@@ -219,13 +250,15 @@ if [ -b "$ubiblk_dev" ] && command -v ubirename >/dev/null 2>&1; then
 		retry_ubi_cmd ubirmvol /dev/ubi0 -N fit.new >/dev/null 2>&1 || true
 		exit 1
 	fi
+	readback="$(head -c "$img_size" "$new_vol_dev" | sha256sum)"
+	[ "$readback" = "$image_hash" ] || invalid_fit "UBI readback"
 	retry_ubi_cmd ubirename /dev/ubi0 fit fit.old fit.new fit
+	if [ "$RESET_DATA" -eq 1 ]; then
+		touch /run/overlay/.factory-reset
+	fi
 	sync
-	printf 'fit-sysupgrade: staged %s (%s bytes) as %s and atomically swapped to "fit". Reboot to activate.\n' \
-		"$IMAGE" "$img_size" "$new_vol_dev"
+	printf 'fit-sysupgrade: atomically staged %s. Reboot to activate.\n' "$IMAGE"
 else
-	retry_ubi_cmd ubiupdatevol "$fit_vol_dev" "$IMAGE"
-	sync
-	printf 'fit-sysupgrade: wrote %s (%s bytes) to %s. Reboot to activate.\n' \
-		"$IMAGE" "$img_size" "$fit_vol_dev"
+	printf 'fit-sysupgrade: atomic staging unavailable; refusing in-place write\n' >&2
+	exit 1
 fi

@@ -61,6 +61,7 @@ find_linked_ctrl_device() {
 		function flush_sec() {
 			if (matched && dev != "") {
 				print dev
+				matched = 0
 				exit
 			}
 			matched = 0

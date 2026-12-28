@@ -12,7 +12,15 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from dros_build.loader import load_features, load_matrix, load_upstreams
+import yaml
+
+from dros_build.loader import (
+    load_all_boards,
+    load_features,
+    load_matrix,
+    load_upstreams,
+    stream_patch_dir,
+)
 
 DEFAULT_KERNEL_VERSION = "6.18.71"
 
@@ -27,16 +35,13 @@ def resolve_locked_kernel_version(repo_root: Path, kernel_stream: str = "6.18") 
             version = upstreams.get(stream.upstream, {}).get("version")
             if version:
                 return str(version)
-    return DEFAULT_KERNEL_VERSION
+    raise ValueError(f"Missing locked kernel version for {kernel_stream}")
+
+
 DEFAULT_LOCALVERSION = "-dros-an7581"
 DEFAULT_CROSS_COMPILE = "aarch64-linux-gnu-"
 DEFAULT_ARCH = "arm64"
 DEFAULT_PATCH_LAYERS = ("00-mainline-backports", "10-upstream-ponwrt", "20-custom")
-DEFAULT_DTBS = (
-    "an7581-fiberhome-hg5382a.dtb",
-    "an7581-fiberhome-hg5585f-ct.dtb",
-    "an7581-fiberhome-hg5585f-cu.dtb",
-)
 MAX_UNCOMPRESSED_KERNEL_BYTES = 36 * 1024 * 1024  # 37,748,736 bytes
 FW_PKG_DATE = "20261228"
 WIRED_NPU_FW_VERSION = f"{FW_PKG_DATE}-1"
@@ -134,6 +139,34 @@ def apply_patch_queue(kernel_src: Path, patch_root: Path) -> int:
     return applied
 
 
+def _target_inputs(
+    repo_root: Path, selected: str | None = None,
+) -> tuple[str, Path, dict[str, Any], tuple[str, ...]]:
+    boards = load_all_boards(repo_root)
+    enabled = [boards[b.id] for b in load_matrix(repo_root).boards if b.enabled]
+    if selected is not None:
+        enabled = [b for b in enabled if f"{b.target_family}/{b.target_subtarget}" == selected]
+    targets = {f"{b.target_family}/{b.target_subtarget}" for b in enabled}
+    if len(targets) != 1:
+        raise ValueError("Select one enabled BSP with --target")
+    target = targets.pop()
+    base = repo_root / "targets" / target
+    config = yaml.safe_load((base / "target.yaml").read_text())
+    if config["family"] != "airoha":
+        raise ValueError("Only the Airoha out-of-tree module backend is available")
+    return target, base, config, tuple(sorted({b.dtb for b in enabled}))
+
+
+def _source_stamp(tarball: Path, patch_root: Path, dts: Path, dtbs: tuple[str, ...]) -> str:
+    digest = hashlib.sha256(repr((dtbs, str(patch_root), _sha256(tarball))).encode())
+    for directory in (patch_root, dts):
+        for path in sorted(directory.rglob("*")):
+            if path.is_file():
+                digest.update(str(path.relative_to(directory)).encode())
+                digest.update(_sha256(path).encode())
+    return digest.hexdigest() + "\n"
+
+
 def copy_target_dts(dts_src_dir: Path, kernel_src: Path) -> list[str]:
     """Copy target DTS/DTSI/DTSO/header files into arch/arm64/boot/dts/airoha/."""
     dts_dest_dir = kernel_src / "arch" / "arm64" / "boot" / "dts" / "airoha"
@@ -153,6 +186,7 @@ def prepare_kernel_source(
     kernel_version: str = DEFAULT_KERNEL_VERSION,
     kernel_stream: str = "6.18",
     force: bool = False,
+    target: str | None = None,
 ) -> Path:
     """Extract Linux tarball, apply 3-layer patches, and copy target DTS files."""
     repo_root = repo_root.resolve()
@@ -165,7 +199,13 @@ def prepare_kernel_source(
     kernel_src = kernel_build_root / f"linux-{kernel_version}"
     stamp = kernel_src / ".dros-prepared"
 
-    if stamp.is_file() and not force:
+    target, target_dir, config, dtbs = _target_inputs(repo_root, target)
+    patch_root = stream_patch_dir(repo_root, target, kernel_stream)
+    if not any(patch_root.glob("*/*.patch")):
+        raise ValueError(f"Missing or empty patch queue: {patch_root}")
+    dts = target_dir / config["dts_dir"]
+    fingerprint = _source_stamp(tarball, patch_root, dts, dtbs)
+    if not force and stamp.is_file() and stamp.read_text() == fingerprint:
         return kernel_src
 
     if kernel_src.exists():
@@ -175,20 +215,18 @@ def prepare_kernel_source(
     if not kernel_src.is_dir():
         raise RuntimeError(f"Expected extracted source directory missing: {kernel_src}")
 
-    target_dir = repo_root / "targets" / "airoha" / "an7581"
-    patch_root = target_dir / "patches" / kernel_stream
-    applied_count = apply_patch_queue(kernel_src, patch_root)
-    copied_dts = copy_target_dts(target_dir / "dts", kernel_src)
-
-    # Empty .scmversion prevents scripts/setlocalversion from appending '+' to KERNELRELEASE.
+    apply_patch_queue(kernel_src, patch_root)
+    copy_target_dts(dts, kernel_src)
+    makefile = kernel_src / "arch/arm64/boot/dts/airoha/Makefile"
+    existing = makefile.read_text().split()
+    with makefile.open("a") as fh:
+        for dtb in dtbs:
+            if not re.fullmatch(r"[a-zA-Z0-9_.-]+\.dtb", dtb):
+                raise ValueError(f"Invalid DTB: {dtb}")
+            if dtb not in existing:
+                fh.write(f"\ndtb-$(CONFIG_ARCH_AIROHA) += {dtb}\n")
     (kernel_src / ".scmversion").write_text("", encoding="utf-8")
-
-    stamp.write_text(
-        f"version={kernel_version}\n"
-        f"patches_applied={applied_count}\n"
-        f"dts_copied={len(copied_dts)}\n",
-        encoding="utf-8",
-    )
+    stamp.write_text(fingerprint)
     return kernel_src
 
 
@@ -465,6 +503,7 @@ def configure_kernel(
     arch: str = DEFAULT_ARCH,
     cross_compile: str = DEFAULT_CROSS_COMPILE,
     localversion: str = DEFAULT_LOCALVERSION,
+    target: str | None = None,
 ) -> Path:
     """Generate and validate .config from defconfig + base.config + feature fragments."""
     repo_root = repo_root.resolve()
@@ -473,9 +512,8 @@ def configure_kernel(
     env["ARCH"] = arch
     env["CROSS_COMPILE"] = cross_compile
 
-    base_config = repo_root / "targets" / "airoha" / "an7581" / "kconfig" / "base.config"
-    if not base_config.is_file():
-        raise FileNotFoundError(f"Target base kconfig not found: {base_config}")
+    _, base, config, _ = _target_inputs(repo_root, target)
+    base_configs = [str(base / path) for path in config["kconfig"]]
 
     _run(
         ["make", f"ARCH={arch}", f"CROSS_COMPILE={cross_compile}", "defconfig"],
@@ -521,7 +559,7 @@ def configure_kernel(
             "-O",
             str(kernel_src),
             str(kernel_src / ".config"),
-            str(base_config),
+            *base_configs,
             str(features_frag),
             str(overrides_frag),
         ],
@@ -579,7 +617,7 @@ def compile_kernel(
     arch: str = DEFAULT_ARCH,
     cross_compile: str = DEFAULT_CROSS_COMPILE,
     jobs: int | None = None,
-    dtbs: tuple[str, ...] = DEFAULT_DTBS,
+    dtbs: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """Compile Image, Image.gz, modules, and DTBs; verify gates and stage artifacts."""
     nproc = jobs or os.cpu_count() or 4
@@ -619,7 +657,7 @@ def compile_kernel(
 
     dts_out_dir = boot_dir / "dts" / "airoha"
     dtb_info: dict[str, str] = {}
-    for dtb_name in dtbs:
+    for dtb_name in dtbs or _target_inputs(repo_root)[3]:
         dtb_src = dts_out_dir / dtb_name
         compat = validate_dtb(dtb_src)
         shutil.copy2(dtb_src, artifacts_dir / dtb_name)
@@ -1168,6 +1206,7 @@ def build_all_kernel_artifacts(
     cross_compile: str = DEFAULT_CROSS_COMPILE,
     jobs: int | None = None,
     force: bool = False,
+    target: str | None = None,
 ) -> dict[str, Any]:
     """Run full kernel, DTBs, out-of-tree modules, and NPU firmware build pipeline."""
     repo_root = repo_root.resolve()
@@ -1182,11 +1221,15 @@ def build_all_kernel_artifacts(
         kernel_version=effective_version,
         kernel_stream=kernel_stream,
         force=force,
+        target=target,
     )
-    configure_kernel(kernel_src, repo_root, arch=arch, cross_compile=cross_compile)
+    configure_kernel(
+        kernel_src, repo_root, arch=arch, cross_compile=cross_compile, target=target
+    )
     compile_info = compile_kernel(
         kernel_src,
         repo_root,
+        dtbs=_target_inputs(repo_root, target)[3],
         arch=arch,
         cross_compile=cross_compile,
         jobs=jobs,

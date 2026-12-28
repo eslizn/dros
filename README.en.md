@@ -6,6 +6,8 @@
 
 DROS builds on official Debian (Debian 12 `bookworm` and Debian 13 `trixie`), preserving full `glibc`, `systemd` (PID 1), `apt`/`dpkg`, standard `initramfs-tools`, and `openssh-server` inside a power-cut-safe `49–55 MiB` single FIT (`.itb`) image. It delivers native xPON access, hardware flow offloading, atomic live upgrades with instant rollback, and seamless compatibility with [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x).
 
+> **First login:** Prefer injecting `SSH_AUTHORIZED_KEYS`. Otherwise use an isolated direct LAN connection: `ssh -tt root@192.168.1.1`, empty initial password, immediate password change. Anyone on the LAN can race to claim first login.
+
 ---
 
 ## Key Capabilities

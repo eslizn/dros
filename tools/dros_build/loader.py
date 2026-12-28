@@ -361,3 +361,16 @@ def validate_repo(repo_root: Path) -> list[str]:
                 errors.append(f"Forbidden non-FHS path in feature overlay: {rel}")
 
     return errors
+
+
+def stream_patch_dir(repo_root: Path, target: str, stream_id: str) -> Path:
+    for stream in load_matrix(repo_root).kernel_streams:
+        if stream.id == stream_id:
+            base = (repo_root / "targets" / target).resolve()
+            path = (base / stream.patch_dir).resolve()
+            if base.parent.parent != (repo_root / "targets").resolve():
+                raise ValueError(f"Invalid target: {target}")
+            if (base / "patches") not in path.parents:
+                raise ValueError(f"Invalid patch directory: {path}")
+            return path
+    raise ValueError(f"Unknown kernel stream: {stream_id}")
