@@ -15,7 +15,7 @@ from typing import Any
 
 import yaml
 
-from bifrost_build.loader import VALID_KERNEL_CHANNELS, load_upstreams
+from dros_build.loader import VALID_KERNEL_CHANNELS, load_upstreams
 
 PATCH_LAYERS = ("00-mainline-backports", "10-upstream-ponwrt", "20-custom")
 UPSTREAM_COMMIT_RE = re.compile(r"^X-Upstream-Commit:\s*([0-9a-fA-F]{7,40})\s*$", re.MULTILINE)
@@ -792,7 +792,7 @@ def sync_ponwrt_patches_and_dts(
             )
             diff_body = _diff_snapshots(wt_path, {dts_rel: old_bytes})
             custom_hdr = (
-                "From: Bifrost OS <bifrost@localhost>\n"
+                "From: DROS <dros@localhost>\n"
                 "Subject: [PATCH] arm64: dts: airoha: build FiberHome HG5382A and HG5585F DTBs\n"
                 "\n"
                 "Wire an7581-fiberhome-hg5382a.dtb, an7581-fiberhome-hg5585f-ct.dtb, and\n"
@@ -818,7 +818,7 @@ def sync_ponwrt_patches_and_dts(
                     pcm_path.write_text(pcm_new, encoding="utf-8")
                     pcm_diff = _diff_snapshots(wt_path, {pcm_rel: pcm_old})
                     pcm_hdr = (
-                        "From: Bifrost OS <bifrost@localhost>\n"
+                        "From: DROS <dros@localhost>\n"
                         "Subject: [PATCH] ASoC: airoha: use .pcm_construct for Linux 6.18 "
                         "compatibility\n"
                         "\n"

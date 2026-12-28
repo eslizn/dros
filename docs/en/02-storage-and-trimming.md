@@ -4,7 +4,7 @@
 
 ## 1. 256 MiB Parallel NAND & UBI Volume Contract
 
-All three Phase 1 boards (`HG5382A`, `HG5585F-CT`, `HG5585F-CU`) use **256 MiB 8-bit Parallel NAND** (`128 KiB` PEB, `2048 B` page). Bifrost follows the exact partition and UBI volume layout of `pbs05/uboot-an758x`:
+All three Phase 1 boards (`HG5382A`, `HG5585F-CT`, `HG5585F-CU`) use **256 MiB 8-bit Parallel NAND** (`128 KiB` PEB, `2048 B` page). DROS follows the exact partition and UBI volume layout of `pbs05/uboot-an758x`:
 
 ```text
 256 MiB Parallel NAND (nand0)
@@ -14,12 +14,12 @@ All three Phase 1 boards (`HG5382A`, `HG5585F-CT`, `HG5585F-CU`) use **256 MiB 8
     ├── [vol: ubootenv]    (dynamic, ~124 KiB)     --> Primary U-Boot environment [DO NOT OVERWRITE]
     ├── [vol: ubootenv2]   (dynamic, ~124 KiB)     --> Redundant U-Boot environment [DO NOT OVERWRITE]
     ├── [vol: factory]     (dynamic, 1 MiB)        --> BOSA optical cal / MT7916 EEPROM / MAC / PON SN [DO NOT OVERWRITE]
-    ├── [vol: fit]         (dynamic, ~49-55 MiB)   --> Single Bifrost FIT (.itb): Image.gz + DTB + initrd + SquashFS (max 58 MiB)
+    ├── [vol: fit]         (dynamic, ~49-55 MiB)   --> Single DROS FIT (.itb): Image.gz + DTB + initrd + SquashFS (max 58 MiB)
     ├── [vol: rootfs_data] (dynamic, ~118 MiB)     --> Writable UBIFS (compr=zstd) overlay
     └── [unallocated LEBs] (~64 MiB reserved)      --> Staging space for live atomic fit-sysupgrade (fit.new)
 ```
 
-> **Note**: Both `uboot-an758x` Web Recovery and in-OS `fit-sysupgrade` stage the new firmware in `fit.new` and atomically rename it to `fit` (`ubirename /dev/ubi0 fit fit.old fit.new fit`), never touching `bl2`, `fip`, `ubootenv*`, or `factory`. On first boot over an empty full-disk `rootfs_data` created by U-Boot, Bifrost's `initramfs` automatically shrinks and recreates it to keep the `64 MiB` reserve.
+> **Note**: Both `uboot-an758x` Web Recovery and in-OS `fit-sysupgrade` stage the new firmware in `fit.new` and atomically rename it to `fit` (`ubirename /dev/ubi0 fit fit.old fit.new fit`), never touching `bl2`, `fip`, `ubootenv*`, or `factory`. On first boot over an empty full-disk `rootfs_data` created by U-Boot, DROS's `initramfs` automatically shrinks and recreates it to keep the `64 MiB` reserve.
 
 ---
 
@@ -47,7 +47,7 @@ From `an7581.dtsi` and `uboot-an758x`'s `include/env/airoha/an758x-ubi.env`, the
 ```
 
 ### Dual CI Hard Gates
-`verify_image_gates()` in `tools/bifrost_build/fit_image.py` enforces on every build:
+`verify_image_gates()` in `tools/dros_build/fit_image.py` enforces on every build:
 1. **FIT `.itb` total size `<= 58 MiB` (`60,817,408` B)**: `$verifyaddr - $loadaddr` = `0x04000000` (`64 MiB`). Exceeding 64 MiB overwrites the verify region during flashing; capping at `58 MiB` keeps a `6 MiB` safety buffer.
 2. **Uncompressed raw `Image` `<= 36 MiB` (`37,748,736` B)**: Prevents `HG5382A` decompression (plus BSS) at `0x8c000000` from colliding with `ramdisk`/`fdt` data at `0x90000000`. Kernel Kconfig enforces `CONFIG_DEBUG_INFO_NONE=y`.
 
@@ -94,7 +94,7 @@ All 6 production images have passed Gates 3 & 4 (uncompressed raw `Image` = `17.
 
 Running `apt install` on a writable OverlayFS and later flashing a newer SquashFS image creates a classic state-tearing risk: stale `/var/lib/dpkg/status` or shared libraries in `upperdir` **shadow** the new lowerdir, breaking binaries or `dpkg`. Online kernel upgrades written to `/boot` would also be ignored by U-Boot.
 
-Bifrost eliminates both issues with three coordinated safeguards:
+DROS eliminates both issues with three coordinated safeguards:
 
 1. **APT pinning on kernel-layer packages** (`/etc/apt/preferences.d/00-hold-kernel`): Pins `linux-image-*`, `linux-headers-*`, `airoha-pon-modules`, `airoha-pon-modules-*`, `airoha-mt76-modules`, `airoha-mt76-modules-*`, and `initramfs-overlay-ubi` at `Pin-Priority: -1` (updated only atomically via `fit-sysupgrade`).
 2. **Immutable build fingerprint (`/etc/image-id`)**: Every build stamps a unique `BUILD_ID` (e.g. `trixie-6.18-fiberhome_hg5382a-<timestamp>`) into SquashFS.

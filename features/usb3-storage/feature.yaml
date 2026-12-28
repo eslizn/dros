@@ -1,4 +1,4 @@
-apiVersion: bifrost.io/v1alpha1
+apiVersion: dros.io/v1alpha1
 kind: Feature
 id: usb3-storage
 description: "USB 3.0 host controller and removable storage support."

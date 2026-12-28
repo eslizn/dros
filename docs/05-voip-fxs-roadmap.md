@@ -13,7 +13,7 @@
 
 ---
 
-## 2. Bifrost 模块化预留设计（零基础体积膨胀）
+## 2. DROS 模块化预留设计（零基础体积膨胀）
 
 为了让主线路由系统保持最小体积，同时便于未来实机探测后即插即用，采用**“内核预留模块 + DT Overlay + 可选用户态 Feature”**三段式架构：
 
@@ -47,7 +47,7 @@
 
 ## 3. 轻量级用户态 SIP 栈：`baresip-core`
 
-不采用动辄 15~25 MiB 的 Asterisk，Bifrost 的可选 `features/voip-fxs-pcm` Feature 选用 Debian 官方仓库原生的模块化 SIP 终端 **`baresip-core`**：
+不采用动辄 15~25 MiB 的 Asterisk，DROS 的可选 `features/voip-fxs-pcm` Feature 选用 Debian 官方仓库原生的模块化 SIP 终端 **`baresip-core`**：
 
 - **体积优势**：压缩体积仅约 **~1.5 MiB**，即使在 `HG5585F` 上叠加后整包 `.itb` 仍控制在 Bookworm `~52.2 MiB` / Trixie `~56.3 MiB`（均低于 `58 MiB` 红线）。
 - **标准 FHS 路径**：配置位于 `/etc/baresip/`（`config`、`accounts`、`modules`）。

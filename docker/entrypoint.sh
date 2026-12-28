@@ -54,25 +54,25 @@ fi
 
 if [ "$1" = "build-all" ]; then
     shift
-    kernel_stream="${BIFROST_KERNEL_STREAM:-6.18}"
-    suites="${BIFROST_SUITES:-trixie bookworm}"
-    boards="${BIFROST_BOARDS:-fiberhome_hg5382a fiberhome_hg5585f-ct fiberhome_hg5585f-cu}"
+    kernel_stream="${DROS_KERNEL_STREAM:-6.18}"
+    suites="${DROS_SUITES:-trixie bookworm}"
+    boards="${DROS_BOARDS:-fiberhome_hg5382a fiberhome_hg5585f-ct fiberhome_hg5585f-cu}"
 
-    python3 -m bifrost_build validate
-    python3 -m bifrost_build upstream fetch
-    python3 -m bifrost_build build kernel --kernel-stream "${kernel_stream}"
-    python3 -m bifrost_build build packages --out-dir build/debs/userspace
+    python3 -m dros_build validate
+    python3 -m dros_build upstream fetch
+    python3 -m dros_build build kernel --kernel-stream "${kernel_stream}"
+    python3 -m dros_build build packages --out-dir build/debs/userspace
 
     for suite in ${suites}; do
         for board in ${boards}; do
-            python3 -m bifrost_build build image \
+            python3 -m dros_build build image \
                 --no-sudo \
                 --board "${board}" \
                 --suite "${suite}" \
                 --kernel-stream "${kernel_stream}"
-            if [ "${BIFROST_VERIFY_QEMU:-0}" = "1" ]; then
-                python3 -m bifrost_build verify qemu \
-                    --image "out/bifrost-${suite}-${kernel_stream}-${board}.itb" \
+            if [ "${DROS_VERIFY_QEMU:-0}" = "1" ]; then
+                python3 -m dros_build verify qemu \
+                    --image "out/dros-${suite}-${kernel_stream}-${board}.itb" \
                     --kernel build/kernel/artifacts/Image
             fi
         done

@@ -1,4 +1,4 @@
-apiVersion: bifrost.io/v1alpha1
+apiVersion: dros.io/v1alpha1
 kind: BoardTemplate
 vendor: FiberHome
 model: HG5585F

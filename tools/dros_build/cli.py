@@ -1,4 +1,4 @@
-"""Unified command-line interface for Bifrost OS host tooling."""
+"""Unified command-line interface for DROS host tooling."""
 
 from __future__ import annotations
 
@@ -8,23 +8,23 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from bifrost_build.fit_image import MIB, render_its
-from bifrost_build.kernel import (
+from dros_build.fit_image import MIB, render_its
+from dros_build.kernel import (
     DEFAULT_ARCH,
     DEFAULT_CROSS_COMPILE,
     build_all_kernel_artifacts,
 )
-from bifrost_build.loader import (
+from dros_build.loader import (
     VALID_KERNEL_CHANNELS,
     build_matrix_plan,
     find_repo_root,
     load_all_boards,
     validate_repo,
 )
-from bifrost_build.packages_deb import build_userspace_packages
-from bifrost_build.qemu_verify import run_qemu_acceptance
-from bifrost_build.rootfs import build_board_image
-from bifrost_build.sync import (
+from dros_build.packages_deb import build_userspace_packages
+from dros_build.qemu_verify import run_qemu_acceptance
+from dros_build.rootfs import build_board_image
+from dros_build.sync import (
     build_upstream_status,
     check_upstream_updates,
     configure_kernel_tracking,
@@ -47,7 +47,7 @@ def _cmd_validate(args: argparse.Namespace) -> int:
         for err in errors:
             print(f"ERROR: {err}")
         return 1
-    print(f"OK: validated Bifrost repository at {repo_root}")
+    print(f"OK: validated DROS repository at {repo_root}")
     return 0
 
 
@@ -378,8 +378,8 @@ def _cmd_fit_render(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="bifrost_build", description="Bifrost OS build CLI")
-    parser.add_argument("--repo-root", default=None, help="Path to Bifrost repository root")
+    parser = argparse.ArgumentParser(prog="dros_build", description="DROS build CLI")
+    parser.add_argument("--repo-root", default=None, help="Path to DROS repository root")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_val = sub.add_parser("validate", help="Validate repository configuration and constraints")
@@ -469,7 +469,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bk.add_argument("--json", action="store_true")
     p_bk.set_defaults(func=_cmd_build_kernel)
 
-    p_bp = bld_sub.add_parser("packages", help="Build Bifrost userspace .deb packages")
+    p_bp = bld_sub.add_parser("packages", help="Build DROS userspace .deb packages")
     p_bp.add_argument("--out-dir", default=None)
     p_bp.add_argument("--json", action="store_true")
     p_bp.set_defaults(func=_cmd_build_packages)

@@ -1,4 +1,4 @@
-"""Automated QEMU aarch64 + nandsim end-to-end acceptance verifier for Bifrost FIT images."""
+"""Automated QEMU aarch64 + nandsim end-to-end acceptance verifier for DROS FIT images."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from bifrost_build.fit_image import FIT_ALIGN_BYTES, MIB
+from dros_build.fit_image import FIT_ALIGN_BYTES, MIB
 
 DEFAULT_MIN_RESERVE_LEBS = 500
 LOGIN_PROMPT_RE = re.compile(r"([a-zA-Z0-9._-]+) login:")
@@ -203,7 +203,7 @@ def _build_v2_itb(source_itb: Path, stage_dir: Path, v2_image_id: str) -> Path:
     v2_its.write_text(
         f"""/dts-v1/;
 / {{
-\tdescription = "Bifrost OS synthetic v2 upgrade test FIT";
+\tdescription = "DROS synthetic v2 upgrade test FIT";
 \t#address-cells = <1>;
 \timages {{
 \t\tkernel-1 {{
@@ -242,7 +242,7 @@ def _build_v2_itb(source_itb: Path, stage_dir: Path, v2_image_id: str) -> Path:
 \tconfigurations {{
 \t\tdefault = "config-1";
 \t\tconfig-1 {{
-\t\t\tdescription = "Bifrost OS v2 test";
+\t\t\tdescription = "DROS v2 test";
 \t\t\tcompatible = "{compat}";
 \t\t\tkernel = "kernel-1";
 \t\t\tfdt = "fdt-1";
@@ -287,7 +287,7 @@ def _login_and_elevate(con: _SerialConsole, admin_user: str, admin_password: str
     con.send(f"{admin_password}\n")
     hit = con.wait_for(("Current password:", "New password:", "$ ", "# "), timeout=30.0)
 
-    new_pw = "BifrostVerify2026!"
+    new_pw = "DrosVerify2026!"
     if hit == "Current password:":
         time.sleep(0.3)
         con.clear_buf()
@@ -341,17 +341,17 @@ def run_qemu_acceptance(
     work_dir: Path | None = None,
     min_reserve_lebs: int = DEFAULT_MIN_RESERVE_LEBS,
     admin_user: str = "admin",
-    admin_password: str = "bifrost",
+    admin_password: str = "dros",
     simulate_uboot_full_data: bool = True,
 ) -> dict[str, Any]:
-    """Boot a Bifrost FIT .itb in qemu-system-aarch64 via nandsim and verify runtime contracts."""
+    """Boot a DROS FIT .itb in qemu-system-aarch64 via nandsim and verify runtime contracts."""
     image_itb = image_itb.resolve()
     if not image_itb.is_file():
         raise FileNotFoundError(f"FIT image not found: {image_itb}")
 
     temp_ctx: tempfile.TemporaryDirectory[str] | None = None
     if work_dir is None:
-        temp_ctx = tempfile.TemporaryDirectory(prefix="bifrost-qemu-")
+        temp_ctx = tempfile.TemporaryDirectory(prefix="dros-qemu-")
         active_work = Path(temp_ctx.name)
     else:
         active_work = work_dir.resolve()
@@ -391,9 +391,9 @@ def run_qemu_acceptance(
         ]
         if v2_itb is not None:
             cmd.extend(["-drive", f"file={v2_itb},if=virtio,format=raw,readonly=on"])
-        cmdline = "console=ttyAMA0 bifrost.nandsim_fit=/dev/vda"
+        cmdline = "console=ttyAMA0 dros.nandsim_fit=/dev/vda"
         if simulate_uboot_full_data:
-            cmdline += " bifrost.nandsim_uboot_full_data=1"
+            cmdline += " dros.nandsim_uboot_full_data=1"
         cmd.extend(["-append", cmdline])
 
         results: dict[str, Any] = {

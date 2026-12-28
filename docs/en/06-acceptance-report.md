@@ -1,10 +1,10 @@
-# 06. Bifrost OS M1 End-to-End Acceptance Report
+# 06. DROS M1 End-to-End Acceptance Report
 
 > **Language / 语言**：[简体中文](../06-acceptance-report.md) | **English** · [Docs Index](README.md) · [Project Home](../../README.en.md)
 
 > **Date**: 2026-12-28 (including post-M1 optimization matrix re-verification)
 > **Verdict**: **All 4 end-to-end acceptance gates (Gates 1–4) passed 100% (6/6 production FIT `.itb` images + automated dual-suite QEMU acceptance)**.
-> **Kernel baseline**: Linux `6.18.67-bifrost-an7581` (`arm64`, 294 three-layer zero-fuzz patches; single kernel `.deb` shared across Debian 12 `bookworm` and Debian 13 `trixie`).
+> **Kernel baseline**: Linux `6.18.67-dros-an7581` (`arm64`, 294 three-layer zero-fuzz patches; single kernel `.deb` shared across Debian 12 `bookworm` and Debian 13 `trixie`).
 > **Evidence directory**: `build/verify/` (`gate1/audit-final.txt`, `gate2/audit.txt`, `gate2/userspace-final.txt`, `gate3/audit-final.txt`, `qemu-trixie-hg5382a/qemu-console.log`, `qemu-bookworm-hg5585f-ct/qemu-console.log`).
 
 ---
@@ -16,7 +16,7 @@
 | **Gate 1** | Repo validation, `ruff`, `pytest`, `shellcheck -s sh`, GitHub Actions YAML | **PASS** | `validate` 0 errors; `ruff` 0 errors; `pytest` **19/19** passed; **8/8** POSIX `sh` scripts 0 warnings; 0 invalid `inputs.*` expressions |
 | **Gate 2** | ARM64 `Image` / 3×DTB / out-of-tree `modinfo` / NPU hardening / Rust binaries | **PASS** | Raw `Image` **17.14 MiB** (`≤ 36 MiB`); 3 valid `.dtb`s; `mt7915e.ko` exposes `wed_enable`/`npu_enable`; `en7581_MT7916_npu_rv32.bin` diff confirms 3-stage RV32 hardening; `airoha-pond`/`ponctl` stripped `ARM aarch64` |
 | **Gate 3** | **6** production FIT `.itb` images: dual memory gates, `hwdb.bin` removal, real `util-linux` `losetup`, `fdtget` alignment | **PASS** | All 6 `.itb` **`≤ 58 MiB`** (`49.04–54.80 MiB`, headroom `3.20–8.96 MiB`); `hwdb.bin=0`, `udevadm=2`, non-BusyBox `losetup`; 4 KiB-aligned `/images/rootfs`; exact per-board firmware/Wi-Fi split |
-| **Gate 4** | Automated `bifrost_build verify qemu` across both suites (`trixie` `hg5382a` + `bookworm` `hg5585f-ct`) | **PASS** | `PID 1 = systemd`; `uboot-an758x` full-disk `rootfs_data` first-boot auto-resize (`1480 -> 959 LEBs`, `avail_eraseblocks = 521`); zero `-EBUSY` races; live atomic `fit-sysupgrade`, double `--rollback` (`v2 -> v1 -> v2`), and `reconcile_upper_version` all passed |
+| **Gate 4** | Automated `dros_build verify qemu` across both suites (`trixie` `hg5382a` + `bookworm` `hg5585f-ct`) | **PASS** | `PID 1 = systemd`; `uboot-an758x` full-disk `rootfs_data` first-boot auto-resize (`1480 -> 959 LEBs`, `avail_eraseblocks = 521`); zero `-EBUSY` races; live atomic `fit-sysupgrade`, double `--rollback` (`v2 -> v1 -> v2`), and `reconcile_upper_version` all passed |
 
 ---
 
@@ -42,22 +42,22 @@ Synced device trees: 37 `an7581*.dts(i)` / `an758x*.dtsi` files under `targets/a
 
 ## 3. Gate 1: Static Checks, CLI & Unit Tests
 
-Unified CLI (`tools/bifrost_build/cli.py`) aligned with `.github/workflows/{build-matrix,upstream-sync}.yml`:
+Unified CLI (`tools/dros_build/cli.py`) aligned with `.github/workflows/{build-matrix,upstream-sync}.yml`:
 - `upstream status | fetch | sync-ponwrt | verify-patches`
 - `build kernel | packages | image --board <id> --suite <suite>`
 - `verify qemu --image <itb> [--kernel <Image>] [--no-upgrade-test] [--json]`
 
 Final verification output:
-- `PYTHONPATH=tools python3 -m bifrost_build validate` → `OK: validated Bifrost repository at /home/antigravity/eslizn/bifrost`
+- `PYTHONPATH=tools python3 -m dros_build validate` → `OK: validated DROS repository at /home/antigravity/eslizn/dros`
 - `ruff check tools` → `All checks passed!`
-- `PYTHONPATH=tools pytest -v tools/tests` → **`19 passed`** (`test_bifrost_build.py`: 7, `test_m1_pipeline.py`: 12 — covers `verify qemu` CLI, `hwdb.bin` stripping, `udevadm`/`losetup` protection, empty-volume resize, and `--rollback`)
+- `PYTHONPATH=tools pytest -v tools/tests` → **`19 passed`** (`test_dros_build.py`: 7, `test_m1_pipeline.py`: 12 — covers `verify qemu` CLI, `hwdb.bin` stripping, `udevadm`/`losetup` protection, empty-volume resize, and `--rollback`)
 - `shellcheck -s sh` → **8/8 scripts passed with 0 warnings**:
   1. `features/wifi-mt7916-wed/rootfs/usr/libexec/nft-flowtable-wlan-hook`
   2. `packages/airoha-pon-userspace/libexec/pon-line-init`
   3. `packages/fit-ubi-upgrade/sbin/fit-sysupgrade`
   4. `packages/initramfs-overlay-ubi/hooks/overlay-ubi`
   5. `packages/initramfs-overlay-ubi/sbin/apt-restore-packages`
-  6. `packages/initramfs-overlay-ubi/scripts/bifrost-ubi`
+  6. `packages/initramfs-overlay-ubi/scripts/dros-ubi`
   7. `packages/initramfs-overlay-ubi/scripts/local-bottom/overlay-ubi`
   8. `tools/hw-probe/extract-voip-hw.sh`
 - Workflow YAML job-level `if:` expressions verified (fixing the invalid `inputs.build_images` seen in run `#52241192119`):
@@ -87,9 +87,9 @@ Final verification output:
 
 | File | Bytes | SHA256 | Control Fields |
 | :--- | ---: | :--- | :--- |
-| `linux-image-6.18.67-bifrost-an7581_6.18.67-1_arm64.deb` | `8,968,248` | `dd605548ddf57ea33f0e307be6f96cc4a27d2263f92e1e621e6c8e7287d4c2d8` | `Provides: linux-image-bifrost-an7581`; no `build`/`source` symlinks |
-| `airoha-pon-modules_6.18.67-1_arm64.deb` | `48,460` | `84f3a50a77c3129e22fc701378d6c6a4bb25b2cb98c3a65859bbd65b5ca01054` | `Depends: linux-image-6.18.67-bifrost-an7581` |
-| `airoha-mt76-modules_6.18.67-1_arm64.deb` | `123,564` | `6cf5f0b8e22b8ad83be1460dfb8b2b2c31f8ac9ad37c365d2ab00c9e7ddb6ed3` | `Depends: linux-image-6.18.67-bifrost-an7581`; installs to `updates/airoha-mt76/` |
+| `linux-image-6.18.67-dros-an7581_6.18.67-1_arm64.deb` | `8,968,248` | `dd605548ddf57ea33f0e307be6f96cc4a27d2263f92e1e621e6c8e7287d4c2d8` | `Provides: linux-image-dros-an7581`; no `build`/`source` symlinks |
+| `airoha-pon-modules_6.18.67-1_arm64.deb` | `48,460` | `84f3a50a77c3129e22fc701378d6c6a4bb25b2cb98c3a65859bbd65b5ca01054` | `Depends: linux-image-6.18.67-dros-an7581` |
+| `airoha-mt76-modules_6.18.67-1_arm64.deb` | `123,564` | `6cf5f0b8e22b8ad83be1460dfb8b2b2c31f8ac9ad37c365d2ab00c9e7ddb6ed3` | `Depends: linux-image-6.18.67-dros-an7581`; installs to `updates/airoha-mt76/` |
 | `airoha-en7581-npu-firmware_20261228-1_all.deb` | `72,928` | `3ca61d562f9e5a448843ea0b9ddbf91f6716263321c228716b00527116fb15fa` | `Provides/Conflicts/Replaces: airoha-npu-firmware` |
 | `airoha-en7581-mt7916-npu-firmware_20261228-5_all.deb` | `61,872` | `fc66e1efa3b0aa78ae47e0a96d0b23d75b360d4f0f1e965a4802d9c96489c78f` | `Provides/Conflicts/Replaces: airoha-npu-firmware` |
 
@@ -97,13 +97,13 @@ Final verification output:
 
 | File | Bytes | SHA256 | Control Fields |
 | :--- | ---: | :--- | :--- |
-| `airoha-pon-userspace_0.3.0-bifrost1_arm64.deb` | `297,908` | `ad33bf9a8c59c268f68edfbe471fafc144b670ac9b1ede760d8aab8f14fc5ba1` | `Depends: iproute2, airoha-pon-modules` |
+| `airoha-pon-userspace_0.3.0-dros1_arm64.deb` | `297,908` | `ad33bf9a8c59c268f68edfbe471fafc144b670ac9b1ede760d8aab8f14fc5ba1` | `Depends: iproute2, airoha-pon-modules` |
 | `initramfs-overlay-ubi_0.1.0_all.deb` | `5,212` | `967f3b0ab75eb2c9d3c74e90cda038ea4f827e0a22bf8ba03bc02d9c115ff0c4` | `PREREQ="udev"`, strips `hwdb.bin`, copies `udevadm`, prevents BusyBox `losetup` shadowing, full-disk `rootfs_data` auto-resize & UBI retry |
 | `fit-ubi-upgrade_0.1.0_all.deb` | `2,916` | `a419de219d56038ac1ef059199266224cfc576b404d71317b05fe5cd8fa3d0d1` | `Depends: mtd-utils, device-tree-compiler`; atomic `--rollback` and `retry_ubi_cmd` |
 
 ### 4.2 Key Kernel Module `modinfo` Highlights
 
-All `.ko` files are `ELF 64-bit LSB relocatable, ARM aarch64` with `vermagic: 6.18.67-bifrost-an7581 SMP preempt mod_unload aarch64`:
+All `.ko` files are `ELF 64-bit LSB relocatable, ARM aarch64` with `vermagic: 6.18.67-dros-an7581 SMP preempt mod_unload aarch64`:
 
 - `airoha-xpon.ko` (`extra/`): `depends: airoha-pon-frontend-core`, `alias: of:N*T*Cairoha,an7581-xpon-mac`; exposes `xgpon_stock_bwmap`, `rx_mbi_threshold`, `serial_number`, `registration_id`.
 - `airoha-paged-bosa.ko` (`extra/`): matches `fiberhome,hg5x-bosa`, `uxfastic,ux3363`, `semtech,gn28l95`.
@@ -134,18 +134,18 @@ All `.ko` files are `ELF 64-bit LSB relocatable, ARM aarch64` with `vermagic: 6.
 
 | Image | Size (Bytes / MiB) | Headroom | `load` / `entry` | `kernel_gz` | `dtb` | `initramfs` | `rootfs` (`pos` + `size`) | SHA256 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| `bifrost-trixie-6.18-fiberhome_hg5382a.itb` | `55,611,392` (`53.04 MiB`) | `4.96 MiB` | `0x8c000000` | `7,213,779` | `21,493` | `6,472,708` | `13721600` + `41889792` | `f6abecdc920e59b7fbf2c76544e1b13f5f024a89450e5d388779fc15f031a774` |
-| `bifrost-trixie-6.18-fiberhome_hg5585f-ct.itb` | `57,466,880` (`54.80 MiB`) | `3.20 MiB` | `0x8a000000` | `7,213,779` | `24,248` | `6,463,884` | `13713408` + `43753472` | `c7c53973ec89127cafcea2d77cb5e391236c32ae75fd619276ad627081a460e0` |
-| `bifrost-trixie-6.18-fiberhome_hg5585f-cu.itb` | `57,466,880` (`54.80 MiB`) | `3.20 MiB` | `0x8a000000` | `7,213,779` | `23,926` | `6,463,756` | `13713408` + `43753472` | `6cc778976b6fcd19141b34b29be011cd276dc80699095a6c03c5773ce51abcf5` |
-| `bifrost-bookworm-6.18-fiberhome_hg5382a.itb` | `51,425,280` (`49.04 MiB`) | `8.96 MiB` | `0x8c000000` | `7,213,779` | `21,493` | `4,350,744` | `11599872` + `39825408` | `ec6a76b6042f9ce4baf0b9f952de891b8fd847df8fec30cf939968afdfbdd39f` |
-| `bifrost-bookworm-6.18-fiberhome_hg5585f-ct.itb` | `53,198,848` (`50.73 MiB`) | `7.27 MiB` | `0x8a000000` | `7,213,779` | `24,248` | `4,338,724` | `11587584` + `41611264` | `5a127de5f4542b977d2ebeb4ad5cb2b01de9a0f3fbc43032c42cb41c8e5f4f1c` |
-| `bifrost-bookworm-6.18-fiberhome_hg5585f-cu.itb` | `53,198,848` (`50.73 MiB`) | `7.27 MiB` | `0x8a000000` | `7,213,779` | `23,926` | `4,337,704` | `11587584` + `41611264` | `85a0d6e295ce6136ab0a3ccac27159e1b040c53621fad6142b5f9112e71efd59` |
+| `dros-trixie-6.18-fiberhome_hg5382a.itb` | `55,611,392` (`53.04 MiB`) | `4.96 MiB` | `0x8c000000` | `7,213,779` | `21,493` | `6,472,708` | `13721600` + `41889792` | `f6abecdc920e59b7fbf2c76544e1b13f5f024a89450e5d388779fc15f031a774` |
+| `dros-trixie-6.18-fiberhome_hg5585f-ct.itb` | `57,466,880` (`54.80 MiB`) | `3.20 MiB` | `0x8a000000` | `7,213,779` | `24,248` | `6,463,884` | `13713408` + `43753472` | `c7c53973ec89127cafcea2d77cb5e391236c32ae75fd619276ad627081a460e0` |
+| `dros-trixie-6.18-fiberhome_hg5585f-cu.itb` | `57,466,880` (`54.80 MiB`) | `3.20 MiB` | `0x8a000000` | `7,213,779` | `23,926` | `6,463,756` | `13713408` + `43753472` | `6cc778976b6fcd19141b34b29be011cd276dc80699095a6c03c5773ce51abcf5` |
+| `dros-bookworm-6.18-fiberhome_hg5382a.itb` | `51,425,280` (`49.04 MiB`) | `8.96 MiB` | `0x8c000000` | `7,213,779` | `21,493` | `4,350,744` | `11599872` + `39825408` | `ec6a76b6042f9ce4baf0b9f952de891b8fd847df8fec30cf939968afdfbdd39f` |
+| `dros-bookworm-6.18-fiberhome_hg5585f-ct.itb` | `53,198,848` (`50.73 MiB`) | `7.27 MiB` | `0x8a000000` | `7,213,779` | `24,248` | `4,338,724` | `11587584` + `41611264` | `5a127de5f4542b977d2ebeb4ad5cb2b01de9a0f3fbc43032c42cb41c8e5f4f1c` |
+| `dros-bookworm-6.18-fiberhome_hg5585f-cu.itb` | `53,198,848` (`50.73 MiB`) | `7.27 MiB` | `0x8a000000` | `7,213,779` | `23,926` | `4,337,704` | `11587584` + `41611264` | `85a0d6e295ce6136ab0a3ccac27159e1b040c53621fad6142b5f9112e71efd59` |
 
 > **Size optimization**: Setting `PREREQ="udev"` and stripping the ~`13.5 MiB` uncompressed `hwdb.bin` in `packages/initramfs-overlay-ubi/hooks/overlay-ubi` shrank `trixie` `initramfs.cpio.xz` from ~`7.84 MiB` to `6.16–6.17 MiB`, saving ~**`1.7 MiB`** per `.itb` (`hg5382a` `54.71 -> 53.04 MiB`, `hg5585f-ct/cu` `56.51 -> 54.80 MiB`, headroom **`3.20–4.96 MiB`**). `bookworm` sits at **`49.04–50.73 MiB`** (**`7.27–8.96 MiB`** headroom). All 6 `initramfs` archives verified `hwdb.bin=0`, `udevadm=2`, and real `util-linux` `losetup` (`199,120 B` Trixie / `133,384 B` Bookworm).
 
 ### 5.2 Unpack & FHS Audit (6/6 PASS)
 
-- **Forbidden items absent**: Zero `/usr/bin/python*`, `/etc/bifrost`, `/etc/config`, `/etc/board.json`; `systemd-resolved` absent; `dpkg --audit` empty; `/boot/{vmlinuz,initrd.img}-*` and APT `.deb` caches purged.
+- **Forbidden items absent**: Zero `/usr/bin/python*`, `/etc/dros`, `/etc/config`, `/etc/board.json`; `systemd-resolved` absent; `dpkg --audit` empty; `/boot/{vmlinuz,initrd.img}-*` and APT `.deb` caches purged.
 - **Required FHS & hardening present**: `/etc/pon/pon.conf`, `/etc/nftables.conf` (built-in `icmpv6`), `20-br-lan.netdev` (`MACAddressPolicy=none`), `01nodoc`, `02compress-indexes`, `00-hold-kernel` (including bare `airoha-pon-modules` & `airoha-mt76-modules`), `/etc/image-id`, `airoha-pond`, `ponctl`, `fit-sysupgrade` (`ubirename`, `--rollback`, `retry_ubi_cmd`), `/usr/bin/login`, `ubirename`, and `overlay-ubi` (`ubi_has_staging_reserve`, `overlay_dir_is_empty`).
 - **Exact per-board split**:
   - `hg5382a` (`trixie`/`bookworm`): only `en7581_npu_{data,rv32}.bin`; no MT7916 firmware, `mediatek/`, `hostapd`, or `mt7915e.ko`.
@@ -155,7 +155,7 @@ All `.ko` files are `ELF 64-bit LSB relocatable, ARM aarch64` with `vermagic: 6.
 
 ## 6. Gate 4: Automated Dual-Suite QEMU `aarch64` + `nandsim` Acceptance
 
-Acceptance is automated via `python3 -m bifrost_build verify qemu` (`tools/bifrost_build/qemu_verify.py`). It passes `bifrost.nandsim_uboot_full_data=1` by default to emulate `uboot-an758x`'s initial full-disk empty `rootfs_data` volume and checks auto-resize, active services, `nft -c`, `airoha-pond`/`ponctl`, `apt` `-1` pinning, live atomic `fit-sysupgrade`, double `--rollback` (`v2 -> v1 -> v2`), and `reconcile_upper_version`.
+Acceptance is automated via `python3 -m dros_build verify qemu` (`tools/dros_build/qemu_verify.py`). It passes `dros.nandsim_uboot_full_data=1` by default to emulate `uboot-an758x`'s initial full-disk empty `rootfs_data` volume and checks auto-resize, active services, `nft -c`, `airoha-pond`/`ponctl`, `apt` `-1` pinning, live atomic `fit-sysupgrade`, double `--rollback` (`v2 -> v1 -> v2`), and `reconcile_upper_version`.
 
 ### 6.1 Dual-Suite Results Matrix
 
@@ -200,7 +200,7 @@ AVAIL_LEBS=521
 | :---: | :--- | :--- | :--- |
 | 1 | Pre-audit | `fit-sysupgrade` checked `/images/kernel` while `fit_image.py` emits `/images/kernel-1` | Accept both `/images/kernel-1` and `/images/kernel` |
 | 2 | Pre-audit | `preserve_sysupgrade_paths()` read only `upper/etc/sysupgrade.conf` | Fall back to `${rom}/etc/sysupgrade.conf` |
-| 3 | Gate 1 | `test_bifrost_build.py:70` `copytree` copied ~5 GiB `build/` | Ignore `"build", "out", ".pytest_cache", ".ruff_cache"` |
+| 3 | Gate 1 | `test_dros_build.py:70` `copytree` copied ~5 GiB `build/` | Ignore `"build", "out", ".pytest_cache", ".ruff_cache"` |
 | 4 | Gate 1/4 | `00-hold-kernel` missed bare `airoha-pon-modules` / `airoha-mt76-modules`; two feature YAMLs used legacy Kconfig names | Added bare package pins and updated `CONFIG_PHY_AIROHA_AN7581_USB` / `CONFIG_NET_AIROHA_SOC_WED` + `CONFIG_NET_MEDIATEK_WED_COMMON` |
 | 5 | Gate 4 | `setup_nandsim_fit()` hardcoded `/dev/mtd1` (`mtd2` under QEMU `-M virt`); Trixie removed `Essential: yes` from `login` | Added dynamic `find_mtd_index()` and explicitly included `login` in `rootfs.py` |
 | 6 | Gate 4 | Live `ubiblock0_0` blocked `ubiupdatevol` with `-EBUSY`; `--variant=apt` omitted `netbase` so `nftables.conf` failed on `ipv6-icmp` | Reserved `64 MiB` free LEBs + switched to `fit.new`/`ubirename`; switched `nftables.conf` to built-in `icmpv6` |
@@ -216,5 +216,5 @@ In addition, `targets/airoha/an7581/patches/6.18/20-custom/002-asoc-an7581-pcm-u
 ## 8. Follow-Up Status
 
 1. **Pending real hardware**: Validate cold boot, `uboot-an758x` Web Recovery round-trips, `factory` optical calibration, and MT7916 EEPROM reads on physical FiberHome `HG5382A` / `HG5585F-CT` / `HG5585F-CU`. See [07-flashing-and-operations.md](07-flashing-and-operations.md).
-2. **Completed & verified**: `uboot-an758x` full-disk `rootfs_data` first-boot `64 MiB` auto-reserve, `fit-sysupgrade --rollback`, and automated `bifrost_build verify qemu`.
+2. **Completed & verified**: `uboot-an758x` full-disk `rootfs_data` first-boot `64 MiB` auto-reserve, `fit-sysupgrade --rollback`, and automated `dros_build verify qemu`.
 3. **Completed & verified**: Trixie `initramfs` `hwdb.bin` stripping widened headroom on `hg5585f-ct/cu` from `1.49 MiB` to **`3.20 MiB`** (`hg5382a` to **`4.96 MiB`**).

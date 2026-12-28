@@ -1,4 +1,4 @@
-apiVersion: bifrost.io/v1alpha1
+apiVersion: dros.io/v1alpha1
 kind: Feature
 id: voip-fxs-pcm
 description: "Optional VoIP FXS/PCM feature pairing AN7581 ASoC PCM module + DT Overlay with Debian baresip-core (/etc/baresip/)."

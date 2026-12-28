@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from bifrost_build.loader import load_features, load_matrix, load_upstreams
+from dros_build.loader import load_features, load_matrix, load_upstreams
 
 DEFAULT_KERNEL_VERSION = "6.18.71"
 
@@ -28,7 +28,7 @@ def resolve_locked_kernel_version(repo_root: Path, kernel_stream: str = "6.18") 
             if version:
                 return str(version)
     return DEFAULT_KERNEL_VERSION
-DEFAULT_LOCALVERSION = "-bifrost-an7581"
+DEFAULT_LOCALVERSION = "-dros-an7581"
 DEFAULT_CROSS_COMPILE = "aarch64-linux-gnu-"
 DEFAULT_ARCH = "arm64"
 DEFAULT_PATCH_LAYERS = ("00-mainline-backports", "10-upstream-ponwrt", "20-custom")
@@ -83,7 +83,7 @@ def _kernel_make_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
     env["KBUILD_BUILD_TIMESTAMP"] = env.get(
         "KBUILD_BUILD_TIMESTAMP", "Mon Dec 28 00:00:00 UTC 2026"
     )
-    env["KBUILD_BUILD_USER"] = env.get("KBUILD_BUILD_USER", "bifrost")
+    env["KBUILD_BUILD_USER"] = env.get("KBUILD_BUILD_USER", "dros")
     env["KBUILD_BUILD_HOST"] = env.get("KBUILD_BUILD_HOST", "buildhost")
     return env
 
@@ -163,7 +163,7 @@ def prepare_kernel_source(
     kernel_build_root = repo_root / "build" / "kernel"
     kernel_build_root.mkdir(parents=True, exist_ok=True)
     kernel_src = kernel_build_root / f"linux-{kernel_version}"
-    stamp = kernel_src / ".bifrost-prepared"
+    stamp = kernel_src / ".dros-prepared"
 
     if stamp.is_file() and not force:
         return kernel_src
@@ -510,7 +510,7 @@ def configure_kernel(
         *_unused_defconfig_disables(kernel_src / ".config"),
         "",
     ]
-    overrides_frag = cfg_dir / "bifrost-overrides.config"
+    overrides_frag = cfg_dir / "dros-overrides.config"
     overrides_frag.write_text("\n".join(overrides_lines), encoding="utf-8")
 
     merge_script = kernel_src / "scripts" / "kconfig" / "merge_config.sh"
@@ -698,9 +698,9 @@ def package_linux_image_deb(
             "Architecture": arch,
             "Section": "kernel",
             "Priority": "optional",
-            "Maintainer": "Bifrost OS <dev@bifrost.local>",
-            "Provides": "linux-image-bifrost-an7581",
-            "Description": f"Linux kernel {krel} for Airoha AN7581 (Bifrost OS)\n"
+            "Maintainer": "DROS <dev@dros.local>",
+            "Provides": "linux-image-dros-an7581",
+            "Description": f"Linux kernel {krel} for Airoha AN7581 (DROS)\n"
             " Built with CONFIG_DEBUG_INFO_NONE=y, CONFIG_CRYPTO_DEV_SAFEXCEL disabled,\n"
             " mainline ubiblock, SquashFS(XZ), UBIFS(ZSTD), OverlayFS, and AN7581 DTBs.",
         },
@@ -834,7 +834,7 @@ def build_pon_modules_deb(
             "Architecture": arch,
             "Section": "kernel",
             "Priority": "optional",
-            "Maintainer": "Bifrost OS <dev@bifrost.local>",
+            "Maintainer": "DROS <dev@dros.local>",
             "Depends": f"linux-image-{krel}",
             "Description": "Airoha AN7581 xPON MAC and optical frontend kernel modules\n"
             " Built from pbs05/openwrt-pon-drivers (airoha-pon-frontends + airoha-xpon).",
@@ -869,8 +869,8 @@ def _prepare_mt76_backport_shim(shim_root: Path) -> Path:
     bp_dir.mkdir(parents=True, exist_ok=True)
     (bp_dir / "autoconf.h").write_text(
         "/* Minimal backport autoconf shim for standalone pbs05/mt76 Kbuild. */\n"
-        "#ifndef _BIFROST_BACKPORT_AUTOCONF_H\n"
-        "#define _BIFROST_BACKPORT_AUTOCONF_H\n"
+        "#ifndef _DROS_BACKPORT_AUTOCONF_H\n"
+        "#define _DROS_BACKPORT_AUTOCONF_H\n"
         "#include <generated/autoconf.h>\n"
         "#endif\n",
         encoding="utf-8",
@@ -888,7 +888,7 @@ def build_mt76_modules_deb(
     cross_compile: str = DEFAULT_CROSS_COMPILE,
     jobs: int | None = None,
 ) -> dict[str, Any]:
-    """Cross-compile openwrt/mt76 + Bifrost AN7581 NPU WED patch queue and verify module params."""
+    """Cross-compile openwrt/mt76 + DROS AN7581 NPU WED patch queue and verify module params."""
     nproc = jobs or os.cpu_count() or 4
     krel = get_kernel_release(kernel_src, arch=arch, cross_compile=cross_compile)
     src_origin = repo_root / "build" / "sources" / "airoha-mt76"
@@ -1008,9 +1008,9 @@ def build_mt76_modules_deb(
             "Architecture": arch,
             "Section": "kernel",
             "Priority": "optional",
-            "Maintainer": "Bifrost OS <dev@bifrost.local>",
+            "Maintainer": "DROS <dev@dros.local>",
             "Depends": f"linux-image-{krel}",
-            "Description": "Out-of-tree openwrt/mt76 + Bifrost AN7581 NPU WED patch queue\n"
+            "Description": "Out-of-tree openwrt/mt76 + DROS AN7581 NPU WED patch queue\n"
             " Installed into updates/airoha-mt76/ to override mainline mt7915e.",
         },
     )
@@ -1067,7 +1067,7 @@ def build_npu_firmware_debs(repo_root: Path, out_dir: Path) -> dict[str, Any]:
             "Architecture": "all",
             "Section": "non-free-firmware",
             "Priority": "optional",
-            "Maintainer": "Bifrost OS <dev@bifrost.local>",
+            "Maintainer": "DROS <dev@dros.local>",
             "Provides": "airoha-npu-firmware",
             "Conflicts": "airoha-npu-firmware",
             "Replaces": "airoha-npu-firmware",
@@ -1140,7 +1140,7 @@ def build_npu_firmware_debs(repo_root: Path, out_dir: Path) -> dict[str, Any]:
             "Architecture": "all",
             "Section": "non-free-firmware",
             "Priority": "optional",
-            "Maintainer": "Bifrost OS <dev@bifrost.local>",
+            "Maintainer": "DROS <dev@dros.local>",
             "Provides": "airoha-npu-firmware",
             "Conflicts": "airoha-npu-firmware",
             "Replaces": "airoha-npu-firmware",

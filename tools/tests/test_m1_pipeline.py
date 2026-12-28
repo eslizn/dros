@@ -1,4 +1,4 @@
-"""Unit and integration tests for Bifrost OS M1 pipeline modules and CLI wiring."""
+"""Unit and integration tests for DROS M1 pipeline modules and CLI wiring."""
 
 from __future__ import annotations
 
@@ -10,23 +10,23 @@ from unittest.mock import patch
 
 import pytest
 
-from bifrost_build import cli
-from bifrost_build.fit_image import FIT_ALIGN_BYTES, MIB, pack_fit_image
-from bifrost_build.kernel import (
+from dros_build import cli
+from dros_build.fit_image import FIT_ALIGN_BYTES, MIB, pack_fit_image
+from dros_build.kernel import (
     _assert_kconfig_invariants,
     _parse_kconfig,
     apply_patch_queue,
     validate_dtb,
 )
-from bifrost_build.loader import load_all_boards, validate_repo
-from bifrost_build.packages_deb import build_fit_ubi_upgrade_deb, build_initramfs_overlay_ubi_deb
-from bifrost_build.rootfs import (
+from dros_build.loader import load_all_boards, validate_repo
+from dros_build.packages_deb import build_fit_ubi_upgrade_deb, build_initramfs_overlay_ubi_deb
+from dros_build.rootfs import (
     _load_suite_yaml,
     _render_customize_script,
     _render_setup_hook,
     select_board_packages,
 )
-from bifrost_build.sync import (
+from dros_build.sync import (
     _extract_header,
     _sha256_file,
     _touched_paths,
@@ -140,7 +140,7 @@ def test_cli_dispatch_invokes_module_apis(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake_fetched = {"ponwrt": tmp_path / "ponwrt"}
-    with patch("bifrost_build.cli.fetch_upstreams", return_value=fake_fetched) as mock_fetch:
+    with patch("dros_build.cli.fetch_upstreams", return_value=fake_fetched) as mock_fetch:
         rc = cli.main(
             [
                 "--repo-root",
@@ -162,7 +162,7 @@ def test_cli_dispatch_invokes_module_apis(
     assert str(tmp_path / "ponwrt") in capsys.readouterr().out
 
     with patch(
-        "bifrost_build.cli.build_userspace_packages",
+        "dros_build.cli.build_userspace_packages",
         return_value=[tmp_path / "pkg.deb"],
     ) as mock_pkgs:
         rc = cli.main(
@@ -201,8 +201,8 @@ def test_sync_helpers_and_zero_fuzz_verification(tmp_path: Path) -> None:
     assert _touched_paths(raw_patch) == ["hello.txt"]
 
     sample_file = tmp_path / "data.bin"
-    sample_file.write_bytes(b"bifrost")
-    assert _sha256_file(sample_file) == hashlib.sha256(b"bifrost").hexdigest()
+    sample_file.write_bytes(b"dros")
+    assert _sha256_file(sample_file) == hashlib.sha256(b"dros").hexdigest()
 
     tree = tmp_path / "kernel"
     base_ref = _make_git_repo_with_file(tree, "hello.txt", "line1\nline2\nline3\n")
@@ -300,7 +300,7 @@ def test_script_deb_builders_produce_valid_debs(tmp_path: Path) -> None:
     upgrade_deb = build_fit_ubi_upgrade_deb(REPO_ROOT, out_dir=tmp_path)
 
     for deb, pkg_name, expected_member in (
-        (overlay_deb, "initramfs-overlay-ubi", "scripts/bifrost-ubi"),
+        (overlay_deb, "initramfs-overlay-ubi", "scripts/dros-ubi"),
         (upgrade_deb, "fit-ubi-upgrade", "usr/sbin/fit-sysupgrade"),
     ):
         assert deb.is_file()
@@ -329,8 +329,8 @@ def test_rootfs_package_selection_and_hooks(tmp_path: Path) -> None:
     u_debs.mkdir()
 
     _make_fake_deb(
-        k_debs / "linux-image-6.18.67-bifrost-an7581.deb",
-        "linux-image-6.18.67-bifrost-an7581",
+        k_debs / "linux-image-6.18.67-dros-an7581.deb",
+        "linux-image-6.18.67-dros-an7581",
     )
     _make_fake_deb(k_debs / "airoha-pon-modules.deb", "airoha-pon-modules")
     _make_fake_deb(k_debs / "airoha-mt76-modules.deb", "airoha-mt76-modules")
@@ -356,7 +356,7 @@ def test_rootfs_package_selection_and_hooks(tmp_path: Path) -> None:
         kernel_stream="6.18",
         include_sudo=True,
     )
-    assert krel == "6.18.67-bifrost-an7581"
+    assert krel == "6.18.67-dros-an7581"
     local_wired_names = {p.name for p in local_wired}
     assert "airoha-en7581-npu-firmware.deb" in local_wired_names
     assert "airoha-en7581-mt7916-npu-firmware.deb" not in local_wired_names
@@ -393,7 +393,7 @@ def test_rootfs_package_selection_and_hooks(tmp_path: Path) -> None:
         extracted_initramfs=tmp_path / "initrd.cpio.xz",
         ssh_authorized_keys="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest user@host",
     )
-    assert cust_wifi.index("dpkg -i /tmp/bifrost-debs/*.deb") < cust_wifi.index("00-hold-kernel")
+    assert cust_wifi.index("dpkg -i /tmp/dros-debs/*.deb") < cust_wifi.index("00-hold-kernel")
     assert "mt7916_wa.bin" in cust_wifi
     assert "PasswordAuthentication no" in cust_wifi
 
@@ -518,7 +518,7 @@ def test_verify_qemu_cli_parsing_and_dispatch(
         "test_upgrade": False,
         "checks": {"pid1": "systemd"},
     }
-    with patch("bifrost_build.cli.run_qemu_acceptance", return_value=fake_res) as mock_run:
+    with patch("dros_build.cli.run_qemu_acceptance", return_value=fake_res) as mock_run:
         rc = cli.main(
             [
                 "verify",
@@ -559,7 +559,7 @@ def test_overlay_hook_strips_hwdb_and_copies_ubirmvol() -> None:
     assert "overlay_dir_is_empty()" in overlay_script
     assert "stream_fit_to_ubi()" in overlay_script
     assert "retry_ubi_cmd()" in overlay_script
-    assert "bifrost.nandsim_uboot_full_data" in overlay_script
+    assert "dros.nandsim_uboot_full_data" in overlay_script
 
 
 def test_fit_sysupgrade_supports_rollback_and_udev_settle() -> None:
@@ -646,7 +646,7 @@ def test_configure_kernel_tracking_and_validator(tmp_path: Path) -> None:
 
     import yaml
 
-    repo_copy = tmp_path / "bifrost"
+    repo_copy = tmp_path / "dros"
     shutil.copytree(
         REPO_ROOT,
         repo_copy,
@@ -677,8 +677,8 @@ def test_configure_kernel_tracking_and_validator(tmp_path: Path) -> None:
 def test_linux_firmware_locked_with_sha256_in_upstreams(tmp_path: Path) -> None:
     import re
 
-    from bifrost_build.loader import load_upstreams
-    from bifrost_build.sync import LINUX_FIRMWARE_FILES, fetch_upstreams
+    from dros_build.loader import load_upstreams
+    from dros_build.sync import LINUX_FIRMWARE_FILES, fetch_upstreams
 
     lock = load_upstreams(REPO_ROOT)
     fw = lock["upstreams"]["linux-firmware"]
@@ -700,8 +700,8 @@ def test_linux_firmware_locked_with_sha256_in_upstreams(tmp_path: Path) -> None:
         return dest
 
     with (
-        patch("bifrost_build.sync._download_file", side_effect=fake_download),
-        patch("bifrost_build.sync._clone_pinned_git", side_effect=fake_clone),
+        patch("dros_build.sync._download_file", side_effect=fake_download),
+        patch("dros_build.sync._clone_pinned_git", side_effect=fake_clone),
     ):
         fetch_upstreams(REPO_ROOT, cache_dir=tmp_path, include_firmware=True)
 
@@ -718,8 +718,8 @@ def test_docker_environment_files_and_root_nosudo_detection(tmp_path: Path) -> N
     import shutil
     import stat
 
-    from bifrost_build.fit_image import FitPackResult
-    from bifrost_build.rootfs import build_board_image
+    from dros_build.fit_image import FitPackResult
+    from dros_build.rootfs import build_board_image
 
     for rel in ("Dockerfile", ".dockerignore", "docker/entrypoint.sh", "tools/docker-build.sh"):
         assert (REPO_ROOT / rel).is_file(), f"Missing {rel}"
@@ -763,16 +763,16 @@ def test_docker_environment_files_and_root_nosudo_detection(tmp_path: Path) -> N
     )
 
     with (
-        patch("bifrost_build.rootfs.os.geteuid", return_value=0),
-        patch("bifrost_build.rootfs.os.getuid", return_value=0),
-        patch("bifrost_build.rootfs.os.getgid", return_value=0),
+        patch("dros_build.rootfs.os.geteuid", return_value=0),
+        patch("dros_build.rootfs.os.getuid", return_value=0),
+        patch("dros_build.rootfs.os.getgid", return_value=0),
         patch(
-            "bifrost_build.rootfs.select_board_packages",
-            return_value=(["systemd"], [], "6.18.71-bifrost-an7581"),
+            "dros_build.rootfs.select_board_packages",
+            return_value=(["systemd"], [], "6.18.71-dros-an7581"),
         ),
-        patch("bifrost_build.rootfs._recompress_initramfs_xz"),
-        patch("bifrost_build.rootfs.pack_fit_image", return_value=fake_fit),
-        patch("bifrost_build.rootfs.subprocess.run", side_effect=fake_run),
+        patch("dros_build.rootfs._recompress_initramfs_xz"),
+        patch("dros_build.rootfs.pack_fit_image", return_value=fake_fit),
+        patch("dros_build.rootfs.subprocess.run", side_effect=fake_run),
     ):
         build_board_image(
             repo_copy,
@@ -793,8 +793,8 @@ def test_docker_environment_files_and_root_nosudo_detection(tmp_path: Path) -> N
 def test_direct_upstreams_internalized_tools_and_release_tag_check(tmp_path: Path) -> None:
     import re
 
-    from bifrost_build.loader import load_upstreams
-    from bifrost_build.sync import check_upstream_updates, fetch_upstreams
+    from dros_build.loader import load_upstreams
+    from dros_build.sync import check_upstream_updates, fetch_upstreams
 
     lock = load_upstreams(REPO_ROOT)
     ups = lock["upstreams"]
@@ -829,8 +829,8 @@ def test_direct_upstreams_internalized_tools_and_release_tag_check(tmp_path: Pat
         return dest
 
     with (
-        patch("bifrost_build.sync._clone_pinned_git", side_effect=fake_clone),
-        patch("bifrost_build.sync._download_file", side_effect=fake_dl),
+        patch("dros_build.sync._clone_pinned_git", side_effect=fake_clone),
+        patch("dros_build.sync._download_file", side_effect=fake_dl),
     ):
         fetch_upstreams(REPO_ROOT, cache_dir=tmp_path, include_firmware=True)
 
@@ -843,9 +843,9 @@ def test_direct_upstreams_internalized_tools_and_release_tag_check(tmp_path: Pat
         assert isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha)
 
     with (
-        patch("bifrost_build.sync._ls_remote_head", return_value="deadbeef"),
+        patch("dros_build.sync._ls_remote_head", return_value="deadbeef"),
         patch(
-            "bifrost_build.sync._ls_remote_latest_tag",
+            "dros_build.sync._ls_remote_latest_tag",
             return_value=("20261224", "6569e83cfaab540272bc7ae4a28957a00e9f8d1a"),
         ),
     ):

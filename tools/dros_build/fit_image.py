@@ -7,7 +7,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from bifrost_build.models import ResolvedBoard
+from dros_build.models import ResolvedBoard
 
 MIB = 1024 * 1024
 UBOOT_WINDOW_LIMIT_MIB = 64
@@ -75,7 +75,7 @@ def render_its(
     return f"""/dts-v1/;
 
 / {{
-\tdescription = "Bifrost OS FIT image for {board.vendor} {board.model} ({board.variant})";
+\tdescription = "DROS FIT image for {board.vendor} {board.model} ({board.variant})";
 \t#address-cells = <1>;
 
 \timages {{
@@ -144,7 +144,7 @@ def render_its(
 \t\tdefault = "config-1";
 
 \t\tconfig-1 {{
-\t\t\tdescription = "Bifrost OS ({board.id})";
+\t\t\tdescription = "DROS ({board.id})";
 \t\t\tcompatible = "{board_compat}";
 \t\t\tkernel = "kernel-1";
 \t\t\tfdt = "fdt-1";

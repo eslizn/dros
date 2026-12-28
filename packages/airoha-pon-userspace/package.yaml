@@ -1,7 +1,7 @@
-apiVersion: bifrost.io/v1alpha1
+apiVersion: dros.io/v1alpha1
 kind: Package
 name: airoha-pon-userspace
-version: "0.3.0-bifrost1"
+version: "0.3.0-dros1"
 arch: arm64
 upstream: openwrt-pon-userspace
 depends:

@@ -1,4 +1,4 @@
-"""YAML loader, inheritance resolver, and repository validator for Bifrost OS."""
+"""YAML loader, inheritance resolver, and repository validator for DROS."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any
 
 import yaml
 
-from bifrost_build.models import (
+from dros_build.models import (
     FeatureSpec,
     GateConfig,
     KernelStream,
@@ -17,7 +17,7 @@ from bifrost_build.models import (
     SuiteEntry,
 )
 
-FORBIDDEN_CUSTOM_PATHS = ("/etc/bifrost", "/etc/config/", "/etc/board.json")
+FORBIDDEN_CUSTOM_PATHS = ("/etc/dros", "/etc/config/", "/etc/board.json")
 VALID_KERNEL_CHANNELS = ("latest-lts", "pinned-lts", "stable", "mainline", "pinned")
 
 
@@ -55,7 +55,7 @@ def find_repo_root(start: Path | None = None) -> Path:
     for candidate in (current, *current.parents):
         if (candidate / "matrix.yaml").is_file() and (candidate / "upstreams.lock.yaml").is_file():
             return candidate
-    raise FileNotFoundError("Could not locate Bifrost repository root (matrix.yaml missing)")
+    raise FileNotFoundError("Could not locate DROS repository root (matrix.yaml missing)")
 
 
 def load_upstreams(repo_root: Path) -> dict[str, Any]:
@@ -351,7 +351,7 @@ def validate_repo(repo_root: Path) -> list[str]:
                     f"Board {board.id} enables wifi-mt7916-wed without MT7916 NPU firmware"
                 )
 
-    # Ensure no custom /etc/bifrost or OpenWrt /etc/config paths leaked into rootfs templates.
+    # Ensure no custom /etc/dros or OpenWrt /etc/config paths leaked into rootfs templates.
     for feature_file in (repo_root / "features").rglob("*"):
         if not feature_file.is_file() or "rootfs" not in feature_file.parts:
             continue

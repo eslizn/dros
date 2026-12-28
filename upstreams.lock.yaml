@@ -1,9 +1,9 @@
-apiVersion: bifrost.io/v1alpha1
+apiVersion: dros.io/v1alpha1
 kind: UpstreamLock
 updated_at: "2026-12-28"
 
-# Authoritative lockfile for Bifrost OS upstream repositories.
-# Managed by `python3 -m bifrost_build upstream status|check|configure` and CI sync workflows.
+# Authoritative lockfile for DROS upstream repositories.
+# Managed by `python3 -m dros_build upstream status|check|configure` and CI sync workflows.
 tracking_policy:
   # Kernel tracking channel (default: "latest-lts"):
   # - "latest-lts": track the newest active Linux LTS ("longterm" moniker on kernel.org;

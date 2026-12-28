@@ -19,7 +19,7 @@
 
 ---
 
-## 2. 通过 `uboot-an758x` Web 恢复页刷入 Bifrost OS
+## 2. 通过 `uboot-an758x` Web 恢复页刷入 DROS
 
 1. **进入恢复模式**：设备上电约 1 秒后按住 **Reset** 键，电脑静态 IP 设为 `192.168.0.2/24`（或开启 DHCP 获取），浏览器访问 `http://192.168.0.1/`。
 2. **首次迁移布局（仅从原厂首次刷入时执行）**：
@@ -27,13 +27,13 @@
    - 写入对应机型的 `*-bl31-u-boot.fip`；
    - 将转换后的 1 MiB 校准数据恢复至 **`factory`** UBI 卷。
 3. **选择匹配的 `.itb` 固件上传刷写**：
-   - `HG5382A` → `bifrost-<suite>-6.18-fiberhome_hg5382a.itb`（`loadaddr=0x8c000000`，纯有线 NPU 固件）
-   - `HG5585F-CT`（含 2.5G 口） → `bifrost-<suite>-6.18-fiberhome_hg5585f-ct.itb`（`loadaddr=0x8a000000`，MT7916 WED NPU 固件）
-   - `HG5585F-CU`（全千兆） → `bifrost-<suite>-6.18-fiberhome_hg5585f-cu.itb`（`loadaddr=0x8a000000`，MT7916 WED NPU 固件）
+   - `HG5382A` → `dros-<suite>-6.18-fiberhome_hg5382a.itb`（`loadaddr=0x8c000000`，纯有线 NPU 固件）
+   - `HG5585F-CT`（含 2.5G 口） → `dros-<suite>-6.18-fiberhome_hg5585f-ct.itb`（`loadaddr=0x8a000000`，MT7916 WED NPU 固件）
+   - `HG5585F-CU`（全千兆） → `dros-<suite>-6.18-fiberhome_hg5585f-cu.itb`（`loadaddr=0x8a000000`，MT7916 WED NPU 固件）
    - 在 **Install system / 刷写系统** 中上传对应 `.itb`，等待校验写入完成（严禁断电），点击 **Boot system / 启动系统**。
 4. **首启自动预留 `64 MiB` 原子升级空间**：
    - `uboot-an758x` 首次创建 `rootfs_data` 动态卷时会占满全部剩余空间（此时为未格式化空白卷）；
-   - Bifrost 的 `initramfs`（`overlay-ubi`）在检测到空白 `rootfs_data` 且剩余未分配 LEB 不足 `64 MiB` 时，会**自动删除并按预留 `64 MiB` 空间重建 `rootfs_data`**，再格式化为 `UBIFS (compr=zstd)`，确保日后支持免进 U-Boot 的在线原子 `fit-sysupgrade` 与 `--rollback`！
+   - DROS 的 `initramfs`（`overlay-ubi`）在检测到空白 `rootfs_data` 且剩余未分配 LEB 不足 `64 MiB` 时，会**自动删除并按预留 `64 MiB` 空间重建 `rootfs_data`**，再格式化为 `UBIFS (compr=zstd)`，确保日后支持免进 U-Boot 的在线原子 `fit-sysupgrade` 与 `--rollback`！
 
 ---
 
@@ -43,7 +43,7 @@
 - `br-lan` 默认地址为 **`192.168.1.1/24`**，并已启用 `systemd-networkd` 内置 DHCPv4 服务。
 - **SSH 登录**：
   - 构建时若设置了环境变量 `SSH_AUTHORIZED_KEYS`：使用对应私钥登录 `admin@192.168.1.1`（密码登录已禁用）；
-  - 未注入公钥时：默认账号 `admin`，初始密码 `bifrost`，**首次 SSH 或串口登录时强制修改密码**（`chage -d 0`），`sudo` 提权至 `root`。
+  - 未注入公钥时：默认账号 `admin`，初始密码 `dros`，**首次 SSH 或串口登录时强制修改密码**（`chage -d 0`），`sudo` 提权至 `root`。
 - 请保持 `20-br-lan.netdev` 中的 `MACAddressPolicy=none`，避免 `systemd-networkd` 伪造随机网桥 MAC 导致 Airoha NPU PPE 硬件卸载失效。
 
 ### 3.2 配置 xPON 光口注册（`/etc/pon/pon.conf`）
@@ -81,7 +81,7 @@ sudo apt update && sudo apt install -y tcpdump iperf3
 
 ### 4.1 常规在线升级（保留配置与白名单）
 ```sh
-sudo fit-sysupgrade /tmp/bifrost-trixie-6.18-fiberhome_hg5382a.itb
+sudo fit-sysupgrade /tmp/dros-trixie-6.18-fiberhome_hg5382a.itb
 sudo reboot
 ```
 - 工具会强制校验 `<= 58 MiB` 上限、FIT `/images/kernel-1` 与 `/images/rootfs` 节点及设备树 `compatible` 字段（跨机型强刷会拒绝）；

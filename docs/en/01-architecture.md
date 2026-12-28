@@ -4,12 +4,12 @@
 
 ## 1. Design Goals & Core Constraints
 
-Bifrost OS targets ARM64 routers with integrated xPON ONUs and Gigabit/2.5GbE switches (Phase 1 covers FiberHome `HG5382A`, `HG5585F-CT`, and `HG5585F-CU`). Its goal is to deliver small footprint, wire-speed forwarding, power-cut safety, and maintainable upstream tracking **without altering the core Debian experience**.
+DROS (Debian-based Router Operating System) targets ARM64 routers with integrated xPON ONUs and Gigabit/2.5GbE switches (Phase 1 covers FiberHome `HG5382A`, `HG5585F-CT`, and `HG5585F-CU`). Its goal is to deliver small footprint, wire-speed forwarding, power-cut safety, and maintainable upstream tracking **without altering the core Debian experience**.
 
 ### 1.1 Five Architectural Invariants
 
 1. **Authentic Debian userland (`arm64`)**: Preserves full `glibc`, `systemd` (PID 1), `apt`/`dpkg`, standard `initramfs-tools`, and `openssh-server`.
-2. **Zero proprietary config directories or config wrappers**: Never introduces `/etc/bifrost/` or OpenWrt-style `/etc/config/` or `/etc/board.json`. Every subsystem reads standard Debian FHS config files directly, with no Netplan-style abstraction layer.
+2. **Zero proprietary config directories or config wrappers**: Never introduces `/etc/dros/` or OpenWrt-style `/etc/config/` or `/etc/board.json`. Every subsystem reads standard Debian FHS config files directly, with no Netplan-style abstraction layer.
 3. **Zero Python on target & single-purpose tools**: Host/CI orchestration (`tools/`) uses Python 3.12; target images contain only pure POSIX `sh` scripts, `systemd` units, and upstream Rust binaries (`airoha-pond`/`ponctl`), with no monolithic management CLI.
 4. **Mainline-only FIT SquashFS mount**: Uses mainline `CONFIG_MTD_UBI_BLOCK=y` and `loop` offset mapping, completely eliminating the out-of-tree OpenWrt `fitblk.c` kernel patch.
 5. **100% compatible with the `pbs05/uboot-an758x` boot contract**: Produces single-file FIT (`.itb`) images interchangeable with `uboot-an758x` Web Recovery and `ubiupdatevol`, strictly protecting `bl2`, `fip`, `ubootenv*`, and `factory`.
@@ -52,7 +52,7 @@ To scale cleanly from `Airoha AN7581` to future platforms such as `AN7583`, `Rea
 
 `uboot-an758x` Web Recovery (`net/lwip/httpd.c`) writes an uploaded `.itb` to a staging `fit.new` UBI volume, atomically renames it to `fit`, executes ``ubi read $loadaddr fit && bootm $loadaddr`` on boot, and ensures a dynamic `rootfs_data` volume exists (consuming all remaining free space on initial creation).
 
-Bifrost reuses this contract verbatim while replacing OpenWrt's out-of-tree `fitblk` driver with standard Debian `initramfs-tools`:
+DROS reuses this contract verbatim while replacing OpenWrt's out-of-tree `fitblk` driver with standard Debian `initramfs-tools`:
 
 ```text
 BootROM -> BL2 (mtd0) -> BL31 + uboot-an758x (ubi:fip)
@@ -80,7 +80,7 @@ Debian initramfs.cpio.xz (/init -> scripts/local-bottom/overlay-ubi)
 Debian run-init -> /sbin/init (/lib/systemd/systemd, PID 1)
 ```
 
-> **Why drop the `fitblk` patch?** `fitblk.c` is an OpenWrt-specific out-of-tree block driver. Because Bifrost keeps standard Debian `initramfs-tools`, combining mainline `ubiblock` + `fdtget` + `losetup -r -o` achieves the same zero-copy read-only mount with zero kernel patches and zero maintenance burden when tracking newer LTS kernels.
+> **Why drop the `fitblk` patch?** `fitblk.c` is an OpenWrt-specific out-of-tree block driver. Because DROS keeps standard Debian `initramfs-tools`, combining mainline `ubiblock` + `fdtget` + `losetup -r -o` achieves the same zero-copy read-only mount with zero kernel patches and zero maintenance burden when tracking newer LTS kernels.
 
 > **Live upgrade and rollback**: `fit-sysupgrade` writes the new image into a temporary `fit.new` volume and executes `ubirename /dev/ubi0 fit fit.old fit.new fit` under `udevadm settle` + retry protection. If anything goes wrong, `fit-sysupgrade --rollback` validates the `fit.old` header and atomically swaps `fit` and `fit.old` back.
 
@@ -150,5 +150,5 @@ Linux `nf_flow_table` requires every interface in `devices = { ... }` to exist w
 ### 5.5 Headless First-Boot Network & SSH Security Policy
 - **Default LAN**: `br-lan` is configured as `192.168.1.1/24` with `systemd-networkd`'s built-in `DHCPServer=yes` so devices are reachable immediately after flashing without a serial cable.
 - **SSH provisioning**:
-  - When `SSH_AUTHORIZED_KEYS` is supplied at build time, keys are installed into `admin`'s `authorized_keys` and password auth is disabled via `/etc/ssh/sshd_config.d/10-bifrost-auth.conf`.
-  - Without injected keys, `admin` defaults to password `bifrost` with `chage -d 0`, forcing a password change on first SSH or console login.
+  - When `SSH_AUTHORIZED_KEYS` is supplied at build time, keys are installed into `admin`'s `authorized_keys` and password auth is disabled via `/etc/ssh/sshd_config.d/10-dros-auth.conf`.
+  - Without injected keys, `admin` defaults to password `dros` with `chage -d 0`, forcing a password change on first SSH or console login.

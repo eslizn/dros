@@ -4,7 +4,7 @@
 
 ## 1. 2D Orthogonal Build Matrix (Kernel Decoupled from Suite)
 
-Bifrost defines its build matrix as **`Kernel Stream × Debian Suite × Board`**, leveraging Linux ABI stability to share compiled kernel artifacts across Debian releases:
+DROS defines its build matrix as **`Kernel Stream × Debian Suite × Board`**, leveraging Linux ABI stability to share compiled kernel artifacts across Debian releases:
 
 ```text
                         Debian 13 (trixie)              Debian 12 (bookworm)
@@ -18,7 +18,7 @@ Next Annual LTS     | [Tier-2 Slot: enabled=false]  | [Tier-2 Slot: enabled=fals
 ```
 
 - **Build deduplication**: Today, `6.18` × (`trixie`, `bookworm`) × 3 boards yields **6 firmware images** from just **1** `airoha/an7581 @ 6.18` kernel and out-of-tree driver build. Enabling `next-lts` later builds 12 images from just 2 kernel jobs.
-- **Why not backport to Linux 6.12 LTS?** Core AN7581 subsystems (`airoha_npu`, `airoha_ppe` hardware flow offload, `pcs-airoha`, `en7581-nfc` parallel NAND, `an7581-usb-phy`, `an7581-pcm`) landed in `6.15–6.18+`, and `pbs05/mt76` relies on newer `mac80211`/`page_pool` APIs. Reverse-backporting tens of thousands of lines to `6.12` carries high risk for little benefit, while both Bookworm and Trixie userlands run cleanly on 6.18+. Bifrost therefore keeps a **multi-kernel architecture** focused **forward** (`6.18 LTS` + `next-lts` slot).
+- **Why not backport to Linux 6.12 LTS?** Core AN7581 subsystems (`airoha_npu`, `airoha_ppe` hardware flow offload, `pcs-airoha`, `en7581-nfc` parallel NAND, `an7581-usb-phy`, `an7581-pcm`) landed in `6.15–6.18+`, and `pbs05/mt76` relies on newer `mac80211`/`page_pool` APIs. Reverse-backporting tens of thousands of lines to `6.12` carries high risk for little benefit, while both Bookworm and Trixie userlands run cleanly on 6.18+. DROS therefore keeps a **multi-kernel architecture** focused **forward** (`6.18 LTS` + `next-lts` slot).
 
 ---
 
@@ -37,14 +37,14 @@ All external repositories are pinned in `upstreams.lock.yaml`, governed by a top
 Common commands:
 ```bash
 # Check kernel.org and pbs05/* remotes under current policy (latest-lts by default)
-PYTHONPATH=tools python3 -m bifrost_build upstream check
+PYTHONPATH=tools python3 -m dros_build upstream check
 
 # Preview another channel temporarily without modifying the lockfile
-PYTHONPATH=tools python3 -m bifrost_build upstream check --channel stable --no-git-remotes
+PYTHONPATH=tools python3 -m dros_build upstream check --channel stable --no-git-remotes
 
 # Adjust tracking policy (add --sync-lock to update version/tarball_url/sha256)
-PYTHONPATH=tools python3 -m bifrost_build upstream configure --channel pinned-lts --stream 6.18
-PYTHONPATH=tools python3 -m bifrost_build upstream configure --channel latest-lts --clear-stream --sync-lock
+PYTHONPATH=tools python3 -m dros_build upstream configure --channel pinned-lts --stream 6.18
+PYTHONPATH=tools python3 -m dros_build upstream configure --channel latest-lts --clear-stream --sync-lock
 ```
 
 > `validate` enforces that whenever `kernel_channel` is `latest-lts` or `pinned-lts`, every enabled `kernel-base` upstream must declare `channel: longterm`.
@@ -74,7 +74,7 @@ targets/airoha/an7581/patches/6.18/
 ├── 00-mainline-backports/   # Stable driver backports from newer mainline (shrinks over time)
 ├── 10-upstream-ponwrt/      # Synced from pbs05/ponwrt target/linux/airoha/patches-6.18/
 │                            # Every patch carries X-Upstream-Commit: <sha> provenance header
-└── 20-custom/               # Minimal Bifrost-specific patches (fitblk.c intentionally excluded)
+└── 20-custom/               # Minimal DROS-specific patches (fitblk.c intentionally excluded)
 ```
 
 **Zero-fuzz rule**:
@@ -83,9 +83,9 @@ targets/airoha/an7581/patches/6.18/
 
 ---
 
-## 4. Automated Upstream Tracking & Rebasing (`bifrost_build.sync`)
+## 4. Automated Upstream Tracking & Rebasing (`dros_build.sync`)
 
-1. **Check**: Scheduled weekly via `.github/workflows/upstream-sync.yml` or invoked locally with `python3 -m bifrost_build upstream check`, comparing `upstreams.lock.yaml` against `kernel.org/releases.json` (filtering to `longterm` by default under `tracking_policy`) and upstream `pbs05/*` heads.
+1. **Check**: Scheduled weekly via `.github/workflows/upstream-sync.yml` or invoked locally with `python3 -m dros_build upstream check`, comparing `upstreams.lock.yaml` against `kernel.org/releases.json` (filtering to `longterm` by default under `tracking_policy`) and upstream `pbs05/*` heads.
 2. **Import & Sanitize**: Pulls AN7581-relevant files from `dts/` and `patches-6.18/` (filtering unrelated SoCs and OpenWrt glue such as `fitblk` / `mtk_bmt`) and stamps `X-Upstream-Commit:` and `X-Upstream-Source:` headers.
 3. **Isolated Rebase & Deduplication**: Applies `00 -> 10 -> 20` in a clean `git worktree` against a new point release:
    - Patches matching `git apply --reverse --check` (already absorbed upstream) are flagged and pruned.
@@ -98,12 +98,12 @@ targets/airoha/an7581/patches/6.18/
 
 1. **Gate 1 — Config & static checks**:
    ```bash
-   PYTHONPATH=tools python3 -m bifrost_build validate
+   PYTHONPATH=tools python3 -m dros_build validate
    ruff check tools
    PYTHONPATH=tools pytest -v tools/tests
    shellcheck -s sh \
      packages/initramfs-overlay-ubi/hooks/overlay-ubi \
-     packages/initramfs-overlay-ubi/scripts/bifrost-ubi \
+     packages/initramfs-overlay-ubi/scripts/dros-ubi \
      packages/initramfs-overlay-ubi/scripts/local-bottom/overlay-ubi \
      packages/initramfs-overlay-ubi/sbin/apt-restore-packages \
      packages/airoha-pon-userspace/libexec/pon-line-init \
@@ -115,4 +115,4 @@ targets/airoha/an7581/patches/6.18/
    ```
 2. **Gate 2 — Kernel & driver compilation**: Cross-compiles `linux-image-*.deb` (`arm64`), validates DTBs, and builds out-of-tree `openwrt-pon-drivers` and `pbs05/mt76` modules.
 3. **Gate 3 — Package integrity & dual memory gates**: Verifies empty `dpkg --audit` inside `mmdebstrap` and enforces **`.itb <= 58 MiB`** and **raw `Image <= 36 MiB`** via `verify_image_gates()`.
-4. **Gate 4 — Automated QEMU `nandsim` acceptance**: Runs `python3 -m bifrost_build verify qemu --image <itb> --kernel <Image> --json` (`qemu-system-aarch64` + 256 MiB Parallel NAND simulation, `bifrost.nandsim_uboot_full_data=1`), validating `PID 1 = systemd`, first-boot `rootfs_data` auto-resize (`avail_eraseblocks >= 500`), `systemd-networkd`/`ssh`/`nftables` + `nft -c`, `airoha-pond`/`ponctl`, `apt` `-1` pinning, live atomic `fit-sysupgrade`, double `--rollback` (`v2 -> v1 -> v2`), and `reconcile_upper_version`.
+4. **Gate 4 — Automated QEMU `nandsim` acceptance**: Runs `python3 -m dros_build verify qemu --image <itb> --kernel <Image> --json` (`qemu-system-aarch64` + 256 MiB Parallel NAND simulation, `dros.nandsim_uboot_full_data=1`), validating `PID 1 = systemd`, first-boot `rootfs_data` auto-resize (`avail_eraseblocks >= 500`), `systemd-networkd`/`ssh`/`nftables` + `nft -c`, `airoha-pond`/`ponctl`, `apt` `-1` pinning, live atomic `fit-sysupgrade`, double `--rollback` (`v2 -> v1 -> v2`), and `reconcile_upper_version`.

@@ -3,20 +3,20 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "bifrost-build"
+name = "dros-build"
 version = "0.1.0"
-description = "Host-side build, validation, FIT image, and upstream patch-sync pipeline for Bifrost OS."
+description = "Host-side build, validation, FIT image, and upstream patch-sync pipeline for DROS (Debian-based Router Operating System)."
 requires-python = ">=3.12"
 dependencies = [
     "PyYAML>=6.0",
 ]
 
 [project.scripts]
-bifrost-build = "bifrost_build.cli:main"
+dros-build = "dros_build.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["bifrost_build*"]
+include = ["dros_build*"]
 
 [tool.ruff]
 line-length = 100

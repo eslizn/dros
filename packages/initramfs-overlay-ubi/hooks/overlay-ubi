@@ -42,5 +42,5 @@ done
 if [ -n "${DESTDIR:-}" ]; then
 	rm -f "${DESTDIR}/usr/lib/udev/hwdb.bin" "${DESTDIR}/lib/udev/hwdb.bin"
 	mkdir -p "${DESTDIR}/conf/conf.d"
-	printf 'BOOT=bifrost-ubi\n' >"${DESTDIR}/conf/conf.d/overlay-ubi"
+	printf 'BOOT=dros-ubi\n' >"${DESTDIR}/conf/conf.d/overlay-ubi"
 fi

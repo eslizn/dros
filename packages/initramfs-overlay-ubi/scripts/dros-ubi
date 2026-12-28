@@ -19,7 +19,7 @@ mountroot() {
 	if [ -f /run/overlay-ubi.mounted ]; then
 		return 0
 	fi
-	if grep -q 'bifrost\.nandsim_fit=' /proc/cmdline 2>/dev/null ||
+	if grep -q 'dros\.nandsim_fit=' /proc/cmdline 2>/dev/null ||
 		[ -d /sys/class/ubi/ubi0 ] ||
 		[ -z "${ROOT:-}" ]; then
 		/scripts/local-bottom/overlay-ubi

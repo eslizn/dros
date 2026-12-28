@@ -1,4 +1,4 @@
-From: Bifrost OS <dev@bifrost.local>
+From: DROS <dev@dros.local>
 Subject: [PATCH] mt76: compatibility with mainline Linux 6.18 LTS mac80211
 
 pbs05/mt76 targets OpenWrt's patched mac80211 tree (which includes

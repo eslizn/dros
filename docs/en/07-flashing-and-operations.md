@@ -19,7 +19,7 @@
 
 ---
 
-## 2. Flashing Bifrost OS via `uboot-an758x` Web Recovery
+## 2. Flashing DROS via `uboot-an758x` Web Recovery
 
 1. **Enter recovery mode**: Hold **Reset** ~1 second after power-on, set your PC to `192.168.0.2/24` (or use DHCP), and open `http://192.168.0.1/`.
 2. **Initial layout migration (first time moving from stock only)**:
@@ -27,13 +27,13 @@
    - Flash the matching `*-bl31-u-boot.fip`;
    - Restore the converted 1 MiB calibration image to the **`factory`** UBI volume.
 3. **Upload the matching `.itb` image**:
-   - `HG5382A` → `bifrost-<suite>-6.18-fiberhome_hg5382a.itb` (`loadaddr=0x8c000000`, wired NPU firmware)
-   - `HG5585F-CT` (2.5GbE) → `bifrost-<suite>-6.18-fiberhome_hg5585f-ct.itb` (`loadaddr=0x8a000000`, MT7916 WED NPU firmware)
-   - `HG5585F-CU` (all 1GbE) → `bifrost-<suite>-6.18-fiberhome_hg5585f-cu.itb` (`loadaddr=0x8a000000`, MT7916 WED NPU firmware)
+   - `HG5382A` → `dros-<suite>-6.18-fiberhome_hg5382a.itb` (`loadaddr=0x8c000000`, wired NPU firmware)
+   - `HG5585F-CT` (2.5GbE) → `dros-<suite>-6.18-fiberhome_hg5585f-ct.itb` (`loadaddr=0x8a000000`, MT7916 WED NPU firmware)
+   - `HG5585F-CU` (all 1GbE) → `dros-<suite>-6.18-fiberhome_hg5585f-cu.itb` (`loadaddr=0x8a000000`, MT7916 WED NPU firmware)
    - Upload under **Install system**, wait for verification/write to finish (never cut power), then click **Boot system**.
 4. **Automatic `64 MiB` staging reserve on first boot**:
    - When `uboot-an758x` first creates a dynamic `rootfs_data` volume, it consumes 100% of remaining LEBs as an unformatted volume.
-   - Bifrost's `initramfs` (`overlay-ubi`) detects that the volume is empty and has less than `64 MiB` unallocated, **automatically removes and recreates `rootfs_data` with a `64 MiB` reserve**, and mounts UBIFS (`compr=zstd`) so live atomic `fit-sysupgrade` and `--rollback` work immediately without editing U-Boot env vars.
+   - DROS's `initramfs` (`overlay-ubi`) detects that the volume is empty and has less than `64 MiB` unallocated, **automatically removes and recreates `rootfs_data` with a `64 MiB` reserve**, and mounts UBIFS (`compr=zstd`) so live atomic `fit-sysupgrade` and `--rollback` work immediately without editing U-Boot env vars.
 
 ---
 
@@ -43,7 +43,7 @@
 - `br-lan` defaults to **`192.168.1.1/24`** with `systemd-networkd`'s built-in DHCPv4 server enabled.
 - **SSH access**:
   - If `SSH_AUTHORIZED_KEYS` was supplied at build time: sign in as `admin@192.168.1.1` with your key (password login disabled).
-  - Otherwise: default account `admin`, initial password `bifrost`, with **forced password change on first login** (`chage -d 0`), using `sudo` for root.
+  - Otherwise: default account `admin`, initial password `dros`, with **forced password change on first login** (`chage -d 0`), using `sudo` for root.
 - Keep `MACAddressPolicy=none` in `20-br-lan.netdev` so `systemd-networkd` does not synthesize a random bridge MAC and break Airoha NPU PPE offload.
 
 ### 3.2 Configuring xPON Registration (`/etc/pon/pon.conf`)
@@ -81,7 +81,7 @@ sudo apt update && sudo apt install -y tcpdump iperf3
 
 ### 4.1 Routine Online Upgrade (Preserves Config & Whitelist)
 ```sh
-sudo fit-sysupgrade /tmp/bifrost-trixie-6.18-fiberhome_hg5382a.itb
+sudo fit-sysupgrade /tmp/dros-trixie-6.18-fiberhome_hg5382a.itb
 sudo reboot
 ```
 - Enforces the `<= 58 MiB` ceiling, verifies FIT `/images/kernel-1` and `/images/rootfs` nodes, and rejects mismatched DT `compatible` strings.

@@ -13,9 +13,9 @@ from typing import Any
 
 import yaml
 
-from bifrost_build.fit_image import FitPackResult, pack_fit_image
-from bifrost_build.loader import load_all_boards, load_matrix
-from bifrost_build.models import ResolvedBoard
+from dros_build.fit_image import FitPackResult, pack_fit_image
+from dros_build.loader import load_all_boards, load_matrix
+from dros_build.models import ResolvedBoard
 
 DEBIAN_KEYRING = Path("/usr/share/keyrings/debian-archive-keyring.gpg")
 NPU_FW_WIRED = "airoha-en7581-npu-firmware"
@@ -239,17 +239,17 @@ def _render_customize_script(
         '>"$ROOT/etc/initramfs-tools/initramfs.conf"',
         "fi",
         "",
-        "# 3. Install local kernel, kmod, firmware, and Bifrost userspace .debs.",
-        'mkdir -p "$ROOT/tmp/bifrost-debs"',
+        "# 3. Install local kernel, kmod, firmware, and DROS userspace .debs.",
+        'mkdir -p "$ROOT/tmp/dros-debs"',
     ]
     for deb in local_debs:
-        lines.append(f'cp {q(str(deb))} "$ROOT/tmp/bifrost-debs/"')
+        lines.append(f'cp {q(str(deb))} "$ROOT/tmp/dros-debs/"')
     lines.extend(
         [
             'chroot "$ROOT" sh -c \'DEBIAN_FRONTEND=noninteractive INITRD=No '
-            "dpkg -i /tmp/bifrost-debs/*.deb'",
+            "dpkg -i /tmp/dros-debs/*.deb'",
             'chroot "$ROOT" env DEBIAN_FRONTEND=noninteractive INITRD=No dpkg --configure -a',
-            'rm -rf "$ROOT/tmp/bifrost-debs"',
+            'rm -rf "$ROOT/tmp/dros-debs"',
             "",
             "# 4. Apply kernel/kmod/overlay APT pin hold AFTER local .debs are installed.",
             'mkdir -p "$ROOT/etc/apt/preferences.d"',
@@ -313,7 +313,7 @@ def _render_customize_script(
                 f'printf "%s\\n" {q(keys_b64)} >"$ROOT/home/admin/.ssh/authorized_keys"',
                 'chmod 0600 "$ROOT/home/admin/.ssh/authorized_keys"',
                 'chroot "$ROOT" chown -R admin:admin /home/admin/.ssh',
-                'cat >"$ROOT/etc/ssh/sshd_config.d/10-bifrost-auth.conf" <<\'EOF\'',
+                'cat >"$ROOT/etc/ssh/sshd_config.d/10-dros-auth.conf" <<\'EOF\'',
                 "PasswordAuthentication no",
                 "KbdInteractiveAuthentication no",
                 "PermitRootLogin no",
@@ -323,9 +323,9 @@ def _render_customize_script(
     else:
         lines.extend(
             [
-                'printf "admin:bifrost\\n" | chroot "$ROOT" chpasswd',
+                'printf "admin:dros\\n" | chroot "$ROOT" chpasswd',
                 'chroot "$ROOT" chage -d 0 admin',
-                'cat >"$ROOT/etc/ssh/sshd_config.d/10-bifrost-auth.conf" <<\'EOF\'',
+                'cat >"$ROOT/etc/ssh/sshd_config.d/10-dros-auth.conf" <<\'EOF\'',
                 "PermitRootLogin no",
                 "EOF",
             ]
@@ -357,7 +357,7 @@ def _render_customize_script(
             '  printf "ERROR: forbidden /usr/bin/python* present in target rootfs\\n" >&2',
             "  exit 1",
             "fi",
-            'for forbidden in /etc/bifrost /etc/config /etc/board.json; do',
+            'for forbidden in /etc/dros /etc/config /etc/board.json; do',
             '  if [ -e "$ROOT$forbidden" ]; then',
             '    printf "ERROR: forbidden path %s present in target rootfs\\n" "$forbidden" >&2',
             "    exit 1",
@@ -394,7 +394,7 @@ def _default_image_id(suite: str, kernel_stream: str, board_id: str) -> str:
 
 
 def _sanitize_hostname(board_id: str) -> str:
-    return re.sub(r"[^a-zA-Z0-9-]", "-", board_id).strip("-").lower() or "bifrost"
+    return re.sub(r"[^a-zA-Z0-9-]", "-", board_id).strip("-").lower() or "dros"
 
 
 def build_board_image(
@@ -533,7 +533,7 @@ def build_board_image(
             check=True,
         )
 
-    out_filename = output_name or f"bifrost-{suite}-{kernel_stream}-{board.id}.itb"
+    out_filename = output_name or f"dros-{suite}-{kernel_stream}-{board.id}.itb"
     output_itb = final_out_dir / out_filename
     fit_result = pack_fit_image(
         board,

@@ -2,7 +2,7 @@
 
 > **语言 / Language**：**简体中文** | [English](en/04-board-porting-guide.md) · [文档目录](README.md) · [项目主页](../README.md)
 
-## 1. `board.yaml` 规范与继承机制（`bifrost.io/v1alpha1`）
+## 1. `board.yaml` 规范与继承机制（`dros.io/v1alpha1`）
 
 新增一台设备时无需修改流水线代码，只需在 `boards/<vendor>/<model>/` 下添加 `board.yaml` 并在 `matrix.yaml` 中登记。系统支持通过 `inherits` 字段递归继承公共母板配置（例如 `hg5585f-common.yaml` -> `hg5585f-ct` / `hg5585f-cu`），合并规则如下：
 
@@ -13,7 +13,7 @@
 ### 示例结构（变体继承子板）
 
 ```yaml
-apiVersion: bifrost.io/v1alpha1
+apiVersion: dros.io/v1alpha1
 kind: Board
 id: fiberhome_hg5585f-ct
 variant: CT
@@ -87,7 +87,7 @@ capabilities:
 | `0x2010` | `0x0008` (8 B) | `fiberhome_pon_serial` | 解码后的 8 字节 ONU PON 序列号（4 字节厂商 ID + 4 字节序列） |
 | `0x2020` | `0x0020` (32 B) | `fiberhome_device_serial` | 定长 NUL 结尾产品序列号 |
 
-> **FHS 说明**：Bifrost 不生成 OpenWrt 的 `/etc/board.json`。硬件 MAC、光校准和 MT7916 EEPROM 全部由内核通过设备树 `nvmem-cells` 原生读取；如需在用户态覆盖 PON 序列号/LOID，直接编辑 `/etc/pon/pon.conf`。
+> **FHS 说明**：DROS 不生成 OpenWrt 的 `/etc/board.json`。硬件 MAC、光校准和 MT7916 EEPROM 全部由内核通过设备树 `nvmem-cells` 原生读取；如需在用户态覆盖 PON 序列号/LOID，直接编辑 `/etc/pon/pon.conf`。
 
 ---
 
@@ -99,10 +99,10 @@ capabilities:
 3. 按实际硬件勾选 `capabilities`（纯有线不要勾选 `wifi-mt7916-wed`；若与母板不同，支持 `!<cap>` 移除继承项）；
 4. 在 `matrix.yaml` 中加入新设备条目，依次执行校验、镜像构建与 QEMU 验收：
    ```bash
-   PYTHONPATH=tools python3 -m bifrost_build validate
-   PYTHONPATH=tools python3 -m bifrost_build board show <new_board_id>
-   PYTHONPATH=tools python3 -m bifrost_build build image --board <new_board_id> --suite trixie --kernel-stream 6.18
-   PYTHONPATH=tools python3 -m bifrost_build verify qemu --image out/bifrost-trixie-6.18-<new_board_id>.itb --kernel build/kernel/artifacts/Image --json
+   PYTHONPATH=tools python3 -m dros_build validate
+   PYTHONPATH=tools python3 -m dros_build board show <new_board_id>
+   PYTHONPATH=tools python3 -m dros_build build image --board <new_board_id> --suite trixie --kernel-stream 6.18
+   PYTHONPATH=tools python3 -m dros_build verify qemu --image out/dros-trixie-6.18-<new_board_id>.itb --kernel build/kernel/artifacts/Image --json
    ```
 
 ### 场景 B：新增异构 SoC 平台（如 `AN7583`、`RTL9617C`）

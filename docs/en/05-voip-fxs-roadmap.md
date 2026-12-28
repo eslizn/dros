@@ -15,7 +15,7 @@ FiberHome `HG5585F` (and related variants) includes an RJ11 analog phone port (F
 
 ## 2. Modular Reservation (Zero Base Footprint Overhead)
 
-To keep the default router image minimal while remaining plug-and-play once hardware pins are confirmed, Bifrost uses a three-part design (**kernel modules + DT Overlay + optional userspace Feature**):
+To keep the default router image minimal while remaining plug-and-play once hardware pins are confirmed, DROS uses a three-part design (**kernel modules + DT Overlay + optional userspace Feature**):
 
 ### 2.1 Kernel Layer (Built as Modules `=m`)
 `targets/airoha/an7581/kconfig/base.config` enables:

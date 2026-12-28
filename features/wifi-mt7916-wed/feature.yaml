@@ -1,4 +1,4 @@
-apiVersion: bifrost.io/v1alpha1
+apiVersion: dros.io/v1alpha1
 kind: Feature
 id: wifi-mt7916-wed
 description: "MediaTek MT7916D Wi-Fi 6 AP with pbs05/mt76 out-of-tree driver and AN7581 NPU WED offload."

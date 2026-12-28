@@ -4,7 +4,7 @@
 
 ## 1. 256 MiB Parallel NAND 与 UBI 卷契约
 
-首期三款设备（`HG5382A`、`HG5585F-CT`、`HG5585F-CU`）均采用 **256 MiB 8-bit Parallel NAND**（PEB 大小 `128 KiB`，Page 大小 `2048 B`）。Bifrost 100% 沿用 `pbs05/uboot-an758x` 的分区与 UBI 卷命名契约：
+首期三款设备（`HG5382A`、`HG5585F-CT`、`HG5585F-CU`）均采用 **256 MiB 8-bit Parallel NAND**（PEB 大小 `128 KiB`，Page 大小 `2048 B`）。DROS 100% 沿用 `pbs05/uboot-an758x` 的分区与 UBI 卷命名契约：
 
 ```text
 256 MiB Parallel NAND (nand0)
@@ -14,12 +14,12 @@
     ├── [vol: ubootenv]    (dynamic, ~124 KiB)     --> U-Boot 主环境变量 [严禁覆写]
     ├── [vol: ubootenv2]   (dynamic, ~124 KiB)     --> U-Boot 冗余环境变量 [严禁覆写]
     ├── [vol: factory]     (dynamic, 1 MiB)        --> BOSA 光校准 / MT7916 EEPROM / MAC / PON SN [严禁覆写]
-    ├── [vol: fit]         (dynamic, ~49-55 MiB)   --> Bifrost 单包 FIT (.itb): Image.gz + DTB + initrd + SquashFS (上限 58 MiB)
+    ├── [vol: fit]         (dynamic, ~49-55 MiB)   --> DROS 单包 FIT (.itb): Image.gz + DTB + initrd + SquashFS (上限 58 MiB)
     ├── [vol: rootfs_data] (dynamic, ~118 MiB)     --> UBIFS (compr=zstd) 可写覆盖层
     └── [unallocated LEBs] (~64 MiB 预留)           --> 供活体 fit-sysupgrade 暂存 fit.new 并原子切换
 ```
 
-> **提示**：`uboot-an758x` Web 恢复刷机时，上传的新固件会先写入临时卷 `fit.new`，校验通过后原子重命名为 `fit`；系统内 `fit-sysupgrade` 同样使用预留的 `64 MiB` 未分配空间暂存 `fit.new`，经 `ubirename /dev/ubi0 fit fit.old fit.new fit` 原子切换，绝不触碰 `bl2`、`fip`、`ubootenv*`、`factory`。首启检测到 U-Boot 创建的空白满盘 `rootfs_data` 时，Bifrost `initramfs` 会自动缩容以腾出该 `64 MiB` 预留空间。
+> **提示**：`uboot-an758x` Web 恢复刷机时，上传的新固件会先写入临时卷 `fit.new`，校验通过后原子重命名为 `fit`；系统内 `fit-sysupgrade` 同样使用预留的 `64 MiB` 未分配空间暂存 `fit.new`，经 `ubirename /dev/ubi0 fit fit.old fit.new fit` 原子切换，绝不触碰 `bl2`、`fip`、`ubootenv*`、`factory`。首启检测到 U-Boot 创建的空白满盘 `rootfs_data` 时，DROS `initramfs` 会自动缩容以腾出该 `64 MiB` 预留空间。
 
 ---
 
@@ -47,7 +47,7 @@
 ```
 
 ### 双重 CI 硬门禁
-`tools/bifrost_build/fit_image.py` 的 `verify_image_gates()` 在每次打包时强制断言：
+`tools/dros_build/fit_image.py` 的 `verify_image_gates()` 在每次打包时强制断言：
 1. **FIT `.itb` 总体积 `<= 58 MiB`（`60,817,408` B）**：`$verifyaddr - $loadaddr` = `0x04000000`（`64 MiB`），超过 `64 MiB` 会直接覆写校验区导致 U-Boot 刷机失败；留出 `6 MiB` 安全余量防止边界溢出。
 2. **解压后裸内核 `Image` `<= 36 MiB`（`37,748,736` B）**：防止 `HG5382A` 在 `0x8c000000` 解压膨胀（含 BSS）时踩踏 `0x90000000` 处的 `ramdisk`/`fdt` 源数据。内核配置强制开启 `CONFIG_DEBUG_INFO_NONE=y`。
 
@@ -94,7 +94,7 @@
 
 在可写 OverlayFS 上运行 `apt install` 后再整包刷入新版 SquashFS，存在经典的状态撕裂风险：旧 `upperdir` 中的 `/var/lib/dpkg/status` 或动态库会**完全遮蔽**新底座文件，导致程序崩溃或 `dpkg` 损坏；若在线 `apt upgrade` 升级了内核包，写入 `/boot` 的新内核也不会被 U-Boot 读取。
 
-Bifrost 通过三重机制彻底根除该问题：
+DROS 通过三重机制彻底根除该问题：
 
 1. **APT 锁定内核层包**（`/etc/apt/preferences.d/00-hold-kernel`）：将 `linux-image-*`、`linux-headers-*`、`airoha-pon-modules`、`airoha-pon-modules-*`、`airoha-mt76-modules`、`airoha-mt76-modules-*`、`initramfs-overlay-ubi` 设为 `Pin-Priority: -1`（仅允许随 `fit-sysupgrade` 整包原子更新）。
 2. **构建期唯一底座指纹（`/etc/image-id`）**：每次构建向 SquashFS 写入唯一的 `BUILD_ID`（如 `trixie-6.18-fiberhome_hg5382a-<timestamp>`）。

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Safely flash a new Bifrost FIT (.itb) image into the UBI "fit" volume.
+# Safely flash a new DROS FIT (.itb) image into the UBI "fit" volume.
 # Strictly enforces the 58 MiB ceiling (< 64 MiB uboot-an758x $loadaddr/$verifyaddr window),
 # verifies board DT compatible unless --force is given, records manually installed apt packages
 # for optional post-upgrade restore, and never touches bl2/fip/ubootenv*/factory.

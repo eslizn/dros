@@ -1,4 +1,4 @@
-apiVersion: bifrost.io/v1alpha1
+apiVersion: dros.io/v1alpha1
 kind: Feature
 id: phy-maxlinear-gpy211
 description: "MaxLinear GPY211C external 2.5GbE PHY support (gdm4 -> lan1)."

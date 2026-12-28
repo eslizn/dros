@@ -1,4 +1,4 @@
-From: Bifrost OS <maintainers@bifrost.invalid>
+From: DROS <maintainers@dros.invalid>
 Subject: [PATCH] airoha-pond: add --config flag defaulting to /etc/pon/pon.conf
 
 Allow airoha-pond to read the Debian FHS configuration file /etc/pon/pon.conf

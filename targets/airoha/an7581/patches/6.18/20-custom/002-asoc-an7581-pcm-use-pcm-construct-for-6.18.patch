@@ -1,4 +1,4 @@
-From: Bifrost OS <bifrost@localhost>
+From: DROS <dros@localhost>
 Subject: [PATCH] ASoC: airoha: use .pcm_construct for Linux 6.18 compatibility
 
 Upstream patch 252-v7.5-ASoC-airoha-Add-support-for-AN7581-PCM-driver.patch

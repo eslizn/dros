@@ -1,4 +1,4 @@
-"""Automated tests for Bifrost OS configuration resolution, matrix planning, and FIT gates."""
+"""Automated tests for DROS configuration resolution, matrix planning, and FIT gates."""
 
 from __future__ import annotations
 
@@ -8,13 +8,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from bifrost_build.fit_image import MIB, render_its, verify_image_gates
-from bifrost_build.loader import (
+from dros_build.fit_image import MIB, render_its, verify_image_gates
+from dros_build.loader import (
     build_matrix_plan,
     load_all_boards,
     validate_repo,
 )
-from bifrost_build.sync import build_upstream_status, parse_upstream_commit
+from dros_build.sync import build_upstream_status, parse_upstream_commit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -66,7 +66,7 @@ def test_matrix_deduplication_and_next_lts_expansion(tmp_path: Path) -> None:
     assert len(plan["image_jobs"]) == 6
 
     # Copy minimal repo layout and enable next-lts to verify 2x6 expansion.
-    repo_copy = tmp_path / "bifrost"
+    repo_copy = tmp_path / "dros"
     shutil.copytree(
         REPO_ROOT,
         repo_copy,

@@ -1,4 +1,4 @@
-apiVersion: bifrost.io/v1alpha1
+apiVersion: dros.io/v1alpha1
 kind: Feature
 id: offload-airoha-ppe
 description: "Airoha AN7581 NPU PPE hardware offload (wired firmware by default; overridden when wifi-mt7916-wed is enabled)."

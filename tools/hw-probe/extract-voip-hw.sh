@@ -15,7 +15,7 @@ if [ ! -e "$TARGET" ]; then
 	exit 1
 fi
 
-printf '=== Bifrost VoIP / SLIC Probe: %s ===\n' "$TARGET"
+printf '=== DROS VoIP / SLIC Probe: %s ===\n' "$TARGET"
 
 if [ -f "$TARGET" ]; then
 	case "$TARGET" in

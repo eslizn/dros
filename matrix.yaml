@@ -1,4 +1,4 @@
-apiVersion: bifrost.io/v1alpha1
+apiVersion: dros.io/v1alpha1
 kind: BuildMatrix
 
 # Dual memory-window gates enforced during FIT image packaging.
@@ -10,7 +10,7 @@ gates:
 
 # Kernel tracking streams: tracks the latest active Linux LTS ("longterm") by default,
 # ignoring non-LTS "stable"/"mainline" releases unless adjusted in upstreams.lock.yaml
-# (tracking_policy) or via `bifrost_build upstream configure`.
+# (tracking_policy) or via `dros_build upstream configure`.
 # Note: Linux 6.12 LTS is intentionally omitted because Airoha AN7581 NPU/PPE/NFC/PCM drivers
 # landed in 6.15-6.18+; reverse-backporting across major networking/mac80211 API breaks is unsafe.
 kernel_streams:

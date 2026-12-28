@@ -2,7 +2,7 @@
 
 > **Language / 语言**：[简体中文](../04-board-porting-guide.md) | **English** · [Docs Index](README.md) · [Project Home](../../README.en.md)
 
-## 1. `board.yaml` Schema & Inheritance (`bifrost.io/v1alpha1`)
+## 1. `board.yaml` Schema & Inheritance (`dros.io/v1alpha1`)
 
 Adding a board requires **zero pipeline code changes**: place a `board.yaml` under `boards/<vendor>/<model>/` and register it in `matrix.yaml`. Profiles support recursive `inherits:` from a shared base profile (e.g. `hg5585f-common.yaml` → `hg5585f-ct` / `hg5585f-cu`):
 
@@ -13,7 +13,7 @@ Adding a board requires **zero pipeline code changes**: place a `board.yaml` und
 ### Example (Variant Profile Using `inherits:`)
 
 ```yaml
-apiVersion: bifrost.io/v1alpha1
+apiVersion: dros.io/v1alpha1
 kind: Board
 id: fiberhome_hg5585f-ct
 variant: CT
@@ -87,7 +87,7 @@ FiberHome AN7581 boards share a 1 MiB `ubi:factory` volume (stock dumps must fir
 | `0x2010` | `0x0008` (8 B) | `fiberhome_pon_serial` | Decoded 8-byte ONU PON serial (4-byte vendor ID + 4-byte serial) |
 | `0x2020` | `0x0020` (32 B) | `fiberhome_device_serial` | Fixed-length NUL-terminated product serial |
 
-> **FHS note**: Bifrost does not generate OpenWrt's `/etc/board.json`. MAC addresses, optical calibration, and MT7916 EEPROM are consumed directly by the kernel via DT `nvmem-cells`. Override PON serial/LOID in userspace by editing `/etc/pon/pon.conf`.
+> **FHS note**: DROS does not generate OpenWrt's `/etc/board.json`. MAC addresses, optical calibration, and MT7916 EEPROM are consumed directly by the kernel via DT `nvmem-cells`. Override PON serial/LOID in userspace by editing `/etc/pon/pon.conf`.
 
 ---
 
@@ -99,10 +99,10 @@ FiberHome AN7581 boards share a 1 MiB `ubi:factory` volume (stock dumps must fir
 3. Select the exact `capabilities:` for the hardware (omit `wifi-mt7916-wed` on wired-only boards; use `!<cap>` to drop inherited features if needed).
 4. Register the board ID in `matrix.yaml`, then validate, build, and run QEMU acceptance:
    ```bash
-   PYTHONPATH=tools python3 -m bifrost_build validate
-   PYTHONPATH=tools python3 -m bifrost_build board show <new_board_id>
-   PYTHONPATH=tools python3 -m bifrost_build build image --board <new_board_id> --suite trixie --kernel-stream 6.18
-   PYTHONPATH=tools python3 -m bifrost_build verify qemu --image out/bifrost-trixie-6.18-<new_board_id>.itb --kernel build/kernel/artifacts/Image --json
+   PYTHONPATH=tools python3 -m dros_build validate
+   PYTHONPATH=tools python3 -m dros_build board show <new_board_id>
+   PYTHONPATH=tools python3 -m dros_build build image --board <new_board_id> --suite trixie --kernel-stream 6.18
+   PYTHONPATH=tools python3 -m dros_build verify qemu --image out/dros-trixie-6.18-<new_board_id>.itb --kernel build/kernel/artifacts/Image --json
    ```
 
 ### Case B: Bringing Up a New SoC Family (e.g. `AN7583`, `RTL9617C`)

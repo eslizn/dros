@@ -4,7 +4,7 @@
 
 ## 1. 二维正交构建矩阵（内核与发行版解耦）
 
-Bifrost 构建矩阵定义为 **`Kernel Stream × Debian Suite × Board`**，利用 Linux 内核 ABI 稳定性实现跨发行版内核产物共享：
+DROS 构建矩阵定义为 **`Kernel Stream × Debian Suite × Board`**，利用 Linux 内核 ABI 稳定性实现跨发行版内核产物共享：
 
 ```text
                         Debian 13 (trixie)              Debian 12 (bookworm)
@@ -38,14 +38,14 @@ Next Annual LTS     | [Tier-2 Slot: enabled=false]  | [Tier-2 Slot: enabled=fals
 常用检查与切换命令：
 ```bash
 # 按当前策略检查 kernel.org 与 pbs05/* 远端更新（默认 latest-lts）
-PYTHONPATH=tools python3 -m bifrost_build upstream check
+PYTHONPATH=tools python3 -m dros_build upstream check
 
 # 临时按其他通道预览，不改动锁文件
-PYTHONPATH=tools python3 -m bifrost_build upstream check --channel stable --no-git-remotes
+PYTHONPATH=tools python3 -m dros_build upstream check --channel stable --no-git-remotes
 
 # 调整追踪策略（可选加 --sync-lock 同步写入 version/tarball_url/sha256）
-PYTHONPATH=tools python3 -m bifrost_build upstream configure --channel pinned-lts --stream 6.18
-PYTHONPATH=tools python3 -m bifrost_build upstream configure --channel latest-lts --clear-stream --sync-lock
+PYTHONPATH=tools python3 -m dros_build upstream configure --channel pinned-lts --stream 6.18
+PYTHONPATH=tools python3 -m dros_build upstream configure --channel latest-lts --clear-stream --sync-lock
 ```
 
 > `validate` 会强制校验：当 `kernel_channel` 为 `latest-lts` 或 `pinned-lts` 时，所有启用的 `kernel-base` 上游条目必须声明 `channel: longterm`，防止误跟进非 LTS 内核。
@@ -75,7 +75,7 @@ targets/airoha/an7581/patches/6.18/
 ├── 00-mainline-backports/   # 从更高主线版本预合入的稳定驱动补丁（随内核演进只减不增）
 ├── 10-upstream-ponwrt/      # 自动同步自 pbs05/ponwrt target/linux/airoha/patches-6.18/
 │                            # 每枚补丁头部附带 X-Upstream-Commit: <sha> 溯源字段
-└── 20-custom/               # Bifrost 自身极少量定制补丁（注意: 已砍掉 fitblk.c）
+└── 20-custom/               # DROS 自身极少量定制补丁（注意: 已砍掉 fitblk.c）
 ```
 
 **零偏移规范**：
@@ -84,9 +84,9 @@ targets/airoha/an7581/patches/6.18/
 
 ---
 
-## 4. 自动化上游追踪与变基同步流程（`bifrost_build.sync`）
+## 4. 自动化上游追踪与变基同步流程（`dros_build.sync`）
 
-1. **探测（Check）**：定期（GitHub Actions `upstream-sync.yml` 周度任务）或手动执行 `python3 -m bifrost_build upstream check`，按 `tracking_policy` 对比 `upstreams.lock.yaml` 锁定版本与 `kernel.org/releases.json`（默认仅筛选 `longterm`）及 `pbs05/*` 远端最新提交，生成结构化变更报告。
+1. **探测（Check）**：定期（GitHub Actions `upstream-sync.yml` 周度任务）或手动执行 `python3 -m dros_build upstream check`，按 `tracking_policy` 对比 `upstreams.lock.yaml` 锁定版本与 `kernel.org/releases.json`（默认仅筛选 `longterm`）及 `pbs05/*` 远端最新提交，生成结构化变更报告。
 2. **提取与清洗（Import & Sanitize）**：针对 `pbs05/ponwrt` 更新，自动提取 `dts/` 与 `patches-6.18/` 中属于 AN7581 的补丁文件（过滤无关 SoC 及 OpenWrt 专属构建胶水补丁），写入 `X-Upstream-Commit:` 与 `X-Upstream-Source:` 溯源头。
 3. **隔离变基与已合入消重（Rebase & Dedupe）**：在独立 `git worktree` 中按 `00 -> 10 -> 20` 顺序对新小版本内核应用补丁：
    - 若某补丁命中 `git apply --reverse --check`（表明 Linux LTS 小版本已吸收该修复），自动标记为已合入并归档移除；
@@ -99,12 +99,12 @@ targets/airoha/an7581/patches/6.18/
 
 1. **Gate 1 — 配置与静态检查**：
    ```bash
-   PYTHONPATH=tools python3 -m bifrost_build validate
+   PYTHONPATH=tools python3 -m dros_build validate
    ruff check tools
    PYTHONPATH=tools pytest -v tools/tests
    shellcheck -s sh \
      packages/initramfs-overlay-ubi/hooks/overlay-ubi \
-     packages/initramfs-overlay-ubi/scripts/bifrost-ubi \
+     packages/initramfs-overlay-ubi/scripts/dros-ubi \
      packages/initramfs-overlay-ubi/scripts/local-bottom/overlay-ubi \
      packages/initramfs-overlay-ubi/sbin/apt-restore-packages \
      packages/airoha-pon-userspace/libexec/pon-line-init \
@@ -116,4 +116,4 @@ targets/airoha/an7581/patches/6.18/
    ```
 2. **Gate 2 — 内核与驱动编译**：交叉编译 `linux-image-*.deb`（`arm64`）、DTC 编译检查及树外 `openwrt-pon-drivers` / `pbs05/mt76` 编译校验。
 3. **Gate 3 — 包完整性与双内存红线**：`mmdebstrap` 构建完成后校验 `dpkg --audit` 零破损依赖；封装 `.itb` 后调用 `verify_image_gates()` 强断言 **`.itb <= 58 MiB`** 且 **解压后 `Image <= 36 MiB`**。
-4. **Gate 4 — 自动化 QEMU `nandsim` 验收**：运行 `python3 -m bifrost_build verify qemu --image <itb> --kernel <Image> --json`（`qemu-system-aarch64` + 256 MiB Parallel NAND 仿真），默认开启 `bifrost.nandsim_uboot_full_data=1`，自动核验 `PID 1 = systemd`、满盘 `rootfs_data` 首启自动缩容（`avail_eraseblocks >= 500`）、`systemd-networkd`/`ssh`/`nftables` 与 `nft -c`、`airoha-pond`/`ponctl`、`apt` `-1` 锁定、活体原子 `fit-sysupgrade`、双向 `--rollback`（`v2 -> v1 -> v2`）及 `reconcile_upper_version`。
+4. **Gate 4 — 自动化 QEMU `nandsim` 验收**：运行 `python3 -m dros_build verify qemu --image <itb> --kernel <Image> --json`（`qemu-system-aarch64` + 256 MiB Parallel NAND 仿真），默认开启 `dros.nandsim_uboot_full_data=1`，自动核验 `PID 1 = systemd`、满盘 `rootfs_data` 首启自动缩容（`avail_eraseblocks >= 500`）、`systemd-networkd`/`ssh`/`nftables` 与 `nft -c`、`airoha-pond`/`ponctl`、`apt` `-1` 锁定、活体原子 `fit-sysupgrade`、双向 `--rollback`（`v2 -> v1 -> v2`）及 `reconcile_upper_version`。

@@ -196,7 +196,7 @@ setup_nandsim_fit() {
 	fi
 
 	if ! find_ubi_vol_id rootfs_data >/dev/null 2>&1; then
-		if [ "$(get_cmdline_param bifrost.nandsim_uboot_full_data || true)" = "1" ]; then
+		if [ "$(get_cmdline_param dros.nandsim_uboot_full_data || true)" = "1" ]; then
 			ubimkvol /dev/ubi0 -N rootfs_data -m
 		else
 			create_rootfs_data_vol
@@ -344,7 +344,7 @@ main() {
 	fi
 
 	if ! find_ubi_vol_id fit >/dev/null 2>&1; then
-		nandsim_fit="$(get_cmdline_param bifrost.nandsim_fit || true)"
+		nandsim_fit="$(get_cmdline_param dros.nandsim_fit || true)"
 		if [ -n "$nandsim_fit" ]; then
 			setup_nandsim_fit "$nandsim_fit"
 		fi

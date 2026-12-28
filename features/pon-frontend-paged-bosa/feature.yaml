@@ -1,4 +1,4 @@
-apiVersion: bifrost.io/v1alpha1
+apiVersion: dros.io/v1alpha1
 kind: Feature
 id: pon-frontend-paged-bosa
 description: "Optical frontend support for GN28L95/UX3363 paged BOSA transceivers."

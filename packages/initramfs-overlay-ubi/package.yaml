@@ -1,4 +1,4 @@
-apiVersion: bifrost.io/v1alpha1
+apiVersion: dros.io/v1alpha1
 kind: Package
 name: initramfs-overlay-ubi
 version: "0.1.0"
@@ -16,8 +16,8 @@ install:
   - src: scripts/local-bottom/overlay-ubi
     dest: /usr/share/initramfs-tools/scripts/local-bottom/overlay-ubi
     mode: "0755"
-  - src: scripts/bifrost-ubi
-    dest: /usr/share/initramfs-tools/scripts/bifrost-ubi
+  - src: scripts/dros-ubi
+    dest: /usr/share/initramfs-tools/scripts/dros-ubi
     mode: "0755"
   - src: sbin/apt-restore-packages
     dest: /usr/sbin/apt-restore-packages

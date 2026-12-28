@@ -1,4 +1,4 @@
-"""Data models for Bifrost OS declarative configuration."""
+"""Data models for DROS declarative configuration."""
 
 from __future__ import annotations
 

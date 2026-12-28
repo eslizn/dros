@@ -1,4 +1,4 @@
-"""Build target-native Debian (.deb) userspace packages for Bifrost OS."""
+"""Build target-native Debian (.deb) userspace packages for DROS."""
 
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ def _write_debian_metadata(
         "Section: net",
         "Priority: optional",
         f"Architecture: {arch}",
-        "Maintainer: Bifrost OS Maintainers <maintainers@bifrost.invalid>",
+        "Maintainer: DROS Maintainers <maintainers@dros.invalid>",
     ]
     if depends:
         lines.append(f"Depends: {', '.join(depends)}")
@@ -265,7 +265,7 @@ def build_fit_ubi_upgrade_deb(repo_root: Path, out_dir: Path | None = None) -> P
 
 
 def build_userspace_packages(repo_root: Path, out_dir: Path | None = None) -> list[Path]:
-    """Build all 3 Bifrost userspace .deb packages into build/debs/userspace/."""
+    """Build all 3 DROS userspace .deb packages into build/debs/userspace/."""
     final_out = out_dir or (repo_root / DEFAULT_OUT_DIR)
     return [
         build_airoha_pon_userspace_deb(repo_root, out_dir=final_out),

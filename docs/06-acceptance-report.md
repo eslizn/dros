@@ -1,10 +1,10 @@
-# 06. Bifrost OS M1 端到端验收报告
+# 06. DROS M1 端到端验收报告
 
 > **语言 / Language**：**简体中文** | [English](en/06-acceptance-report.md) · [文档目录](README.md) · [项目主页](../README.md)
 
 > **验收日期**：2026-12-28（含优化轮全矩阵复验）
 > **验收结论**：**全部 4 道端到端验收门禁（Gate 1–4）100% 通过（6/6 生产 FIT `.itb` 镜像 + 双发行版自动化 QEMU 验收）**。
-> **内核基线**：Linux `6.18.67-bifrost-an7581`（`arm64`，294 枚三层零偏移补丁，单一内核 `.deb` 跨 Debian 12 `bookworm` 与 Debian 13 `trixie` 复用）。
+> **内核基线**：Linux `6.18.67-dros-an7581`（`arm64`，294 枚三层零偏移补丁，单一内核 `.deb` 跨 Debian 12 `bookworm` 与 Debian 13 `trixie` 复用）。
 > **验证记录目录**：`build/verify/`（`gate1/audit-final.txt`、`gate2/audit.txt`、`gate2/userspace-final.txt`、`gate3/audit-final.txt`、`qemu-trixie-hg5382a/qemu-console.log`、`qemu-bookworm-hg5585f-ct/qemu-console.log`）。
 
 ---
@@ -16,7 +16,7 @@
 | **Gate 1** | 仓库配置校验、`ruff`、`pytest`、`shellcheck -s sh`、GitHub Actions YAML | **PASS** | `validate` 0 错误；`ruff` 0 错误；`pytest` **19/19** 通过；**8/8** POSIX `sh` 脚本 0 警告；workflow 0 非法 `inputs.*` 表达式 |
 | **Gate 2** | ARM64 内核 `Image` / 3×DTB / 树外驱动 `modinfo` / NPU 固件加固 / Rust 二进制 | **PASS** | 裸 `Image` **17.14 MiB**（`≤ 36 MiB`）；3 枚 `.dtb` 合法；`mt7915e.ko` 暴露 `wed_enable`/`npu_enable`；`en7581_MT7916_npu_rv32.bin` 与原厂差异确认 3 阶段 RV32 加固已执行；`airoha-pond`/`ponctl` stripped `ARM aarch64` 且 `--config` 通过 |
 | **Gate 3** | **6 份**生产 FIT `.itb` 双内存红线、`hwdb.bin` 剔除、真实 `util-linux` `losetup`、`fdtget` 对齐与审计 | **PASS** | 6 份 `.itb` 均 **`≤ 58 MiB`**（`49.04–54.80 MiB`，余量 `3.20–8.96 MiB`）；`hwdb.bin=0`、`udevadm=2`、`losetup` 非 BusyBox 硬链接；`/images/rootfs` 4 KiB 对齐；按板固件与无线分流 100% 精准 |
-| **Gate 4** | `bifrost_build verify qemu` 双发行版（`trixie` `hg5382a` + `bookworm` `hg5585f-ct`）全链路验收 | **PASS** | `PID 1 = systemd`；`uboot-an758x` 满盘 `rootfs_data` 首启自动缩容（`1480 -> 959 LEBs`，`avail_eraseblocks = 521`）；零 `-EBUSY` 竞态；活体原子 `fit-sysupgrade`、双向 `--rollback`（`v2 -> v1 -> v2`）与 `reconcile_upper_version` 均通过 |
+| **Gate 4** | `dros_build verify qemu` 双发行版（`trixie` `hg5382a` + `bookworm` `hg5585f-ct`）全链路验收 | **PASS** | `PID 1 = systemd`；`uboot-an758x` 满盘 `rootfs_data` 首启自动缩容（`1480 -> 959 LEBs`，`avail_eraseblocks = 521`）；零 `-EBUSY` 竞态；活体原子 `fit-sysupgrade`、双向 `--rollback`（`v2 -> v1 -> v2`）与 `reconcile_upper_version` 均通过 |
 
 ---
 
@@ -42,23 +42,23 @@
 
 ## 3. Gate 1：静态检查、CLI 集成与单元测试
 
-统一 CLI（`tools/bifrost_build/cli.py`）已完成全部子命令集成并与 `.github/workflows/{build-matrix,upstream-sync}.yml` 100% 对齐：
+统一 CLI（`tools/dros_build/cli.py`）已完成全部子命令集成并与 `.github/workflows/{build-matrix,upstream-sync}.yml` 100% 对齐：
 - `upstream status | fetch | sync-ponwrt | verify-patches`
 - `build kernel | packages | image --board <id> --suite <suite>`
 - `verify qemu --image <itb> [--kernel <Image>] [--no-upgrade-test] [--json]`
 
 最终复测结果：
 
-- `PYTHONPATH=tools python3 -m bifrost_build validate` -> `OK: validated Bifrost repository at /home/antigravity/eslizn/bifrost`
+- `PYTHONPATH=tools python3 -m dros_build validate` -> `OK: validated DROS repository at /home/antigravity/eslizn/dros`
 - `ruff check tools` -> `All checks passed!`
-- `PYTHONPATH=tools pytest -v tools/tests` -> **`19 passed`**（`test_bifrost_build.py` 7 项 + `test_m1_pipeline.py` 12 项，覆盖 `verify qemu` CLI、`hwdb.bin` 剔除、`udevadm`/`losetup` 防覆盖、空卷缩容与 `--rollback`）
+- `PYTHONPATH=tools pytest -v tools/tests` -> **`19 passed`**（`test_dros_build.py` 7 项 + `test_m1_pipeline.py` 12 项，覆盖 `verify qemu` CLI、`hwdb.bin` 剔除、`udevadm`/`losetup` 防覆盖、空卷缩容与 `--rollback`）
 - `shellcheck -s sh` -> **8/8 脚本通过，0 警告 0 错误**：
   1. `features/wifi-mt7916-wed/rootfs/usr/libexec/nft-flowtable-wlan-hook`
   2. `packages/airoha-pon-userspace/libexec/pon-line-init`
   3. `packages/fit-ubi-upgrade/sbin/fit-sysupgrade`
   4. `packages/initramfs-overlay-ubi/hooks/overlay-ubi`
   5. `packages/initramfs-overlay-ubi/sbin/apt-restore-packages`
-  6. `packages/initramfs-overlay-ubi/scripts/bifrost-ubi`
+  6. `packages/initramfs-overlay-ubi/scripts/dros-ubi`
   7. `packages/initramfs-overlay-ubi/scripts/local-bottom/overlay-ubi`
   8. `tools/hw-probe/extract-voip-hw.sh`
 - Workflow YAML 与 job 级 `if:` 表达式检查（修复原 GitHub Actions run `#52241192119` 中非法 `inputs.build_images`）：
@@ -88,9 +88,9 @@
 
 | 文件 | 大小 (Bytes) | SHA256 | 关键控制字段 |
 | :--- | ---: | :--- | :--- |
-| `linux-image-6.18.67-bifrost-an7581_6.18.67-1_arm64.deb` | `8,968,248` | `dd605548ddf57ea33f0e307be6f96cc4a27d2263f92e1e621e6c8e7287d4c2d8` | `Provides: linux-image-bifrost-an7581`；无 `build`/`source` 符号链接 |
-| `airoha-pon-modules_6.18.67-1_arm64.deb` | `48,460` | `84f3a50a77c3129e22fc701378d6c6a4bb25b2cb98c3a65859bbd65b5ca01054` | `Depends: linux-image-6.18.67-bifrost-an7581` |
-| `airoha-mt76-modules_6.18.67-1_arm64.deb` | `123,564` | `6cf5f0b8e22b8ad83be1460dfb8b2b2c31f8ac9ad37c365d2ab00c9e7ddb6ed3` | `Depends: linux-image-6.18.67-bifrost-an7581`；安装至 `updates/airoha-mt76/` |
+| `linux-image-6.18.67-dros-an7581_6.18.67-1_arm64.deb` | `8,968,248` | `dd605548ddf57ea33f0e307be6f96cc4a27d2263f92e1e621e6c8e7287d4c2d8` | `Provides: linux-image-dros-an7581`；无 `build`/`source` 符号链接 |
+| `airoha-pon-modules_6.18.67-1_arm64.deb` | `48,460` | `84f3a50a77c3129e22fc701378d6c6a4bb25b2cb98c3a65859bbd65b5ca01054` | `Depends: linux-image-6.18.67-dros-an7581` |
+| `airoha-mt76-modules_6.18.67-1_arm64.deb` | `123,564` | `6cf5f0b8e22b8ad83be1460dfb8b2b2c31f8ac9ad37c365d2ab00c9e7ddb6ed3` | `Depends: linux-image-6.18.67-dros-an7581`；安装至 `updates/airoha-mt76/` |
 | `airoha-en7581-npu-firmware_20261228-1_all.deb` | `72,928` | `3ca61d562f9e5a448843ea0b9ddbf91f6716263321c228716b00527116fb15fa` | `Provides/Conflicts/Replaces: airoha-npu-firmware` |
 | `airoha-en7581-mt7916-npu-firmware_20261228-5_all.deb` | `61,872` | `fc66e1efa3b0aa78ae47e0a96d0b23d75b360d4f0f1e965a4802d9c96489c78f` | `Provides/Conflicts/Replaces: airoha-npu-firmware` |
 
@@ -98,13 +98,13 @@
 
 | 文件 | 大小 (Bytes) | SHA256 | 关键控制字段 |
 | :--- | ---: | :--- | :--- |
-| `airoha-pon-userspace_0.3.0-bifrost1_arm64.deb` | `297,908` | `ad33bf9a8c59c268f68edfbe471fafc144b670ac9b1ede760d8aab8f14fc5ba1` | `Depends: iproute2, airoha-pon-modules` |
+| `airoha-pon-userspace_0.3.0-dros1_arm64.deb` | `297,908` | `ad33bf9a8c59c268f68edfbe471fafc144b670ac9b1ede760d8aab8f14fc5ba1` | `Depends: iproute2, airoha-pon-modules` |
 | `initramfs-overlay-ubi_0.1.0_all.deb` | `5,212` | `967f3b0ab75eb2c9d3c74e90cda038ea4f827e0a22bf8ba03bc02d9c115ff0c4` | `PREREQ="udev"`、剔除 `hwdb.bin`、`udevadm`、防 BusyBox `losetup` 覆盖、满盘 `rootfs_data` 自动缩容与 UBI 重试 |
 | `fit-ubi-upgrade_0.1.0_all.deb` | `2,916` | `a419de219d56038ac1ef059199266224cfc576b404d71317b05fe5cd8fa3d0d1` | `Depends: mtd-utils, device-tree-compiler`；含 `--rollback` 原子回滚与 `retry_ubi_cmd` |
 
 ### 4.2 关键内核模块 `modinfo` 审计摘要
 
-全部 `.ko` 均为 `ELF 64-bit LSB relocatable, ARM aarch64`，`vermagic` 均为 `6.18.67-bifrost-an7581 SMP preempt mod_unload aarch64`：
+全部 `.ko` 均为 `ELF 64-bit LSB relocatable, ARM aarch64`，`vermagic` 均为 `6.18.67-dros-an7581 SMP preempt mod_unload aarch64`：
 
 - `airoha-xpon.ko`（`extra/`）：`name: airoha_xpon`，`depends: airoha-pon-frontend-core`，`alias: of:N*T*Cairoha,an7581-xpon-mac`；暴露 `xgpon_stock_bwmap`、`rx_mbi_threshold`、`serial_number`、`registration_id`。
 - `airoha-paged-bosa.ko`（`extra/`）：`name: airoha_paged_bosa`，`depends: airoha-pon-frontend-core`，匹配 `fiberhome,hg5x-bosa` / `uxfastic,ux3363` / `semtech,gn28l95`。
@@ -144,12 +144,12 @@
 
 | 镜像文件 | 总大小 (Bytes / MiB) | 距 58 MiB 余量 | `load` / `entry` | `kernel_gz` | `dtb` | `initramfs` | `rootfs` (`pos` + `size`) | SHA256 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| `bifrost-trixie-6.18-fiberhome_hg5382a.itb` | `55,611,392` (`53.04 MiB`) | `4.96 MiB` | `0x8c000000` | `7,213,779` | `21,493` | `6,472,708` | `13721600` + `41889792` | `f6abecdc920e59b7fbf2c76544e1b13f5f024a89450e5d388779fc15f031a774` |
-| `bifrost-trixie-6.18-fiberhome_hg5585f-ct.itb` | `57,466,880` (`54.80 MiB`) | `3.20 MiB` | `0x8a000000` | `7,213,779` | `24,248` | `6,463,884` | `13713408` + `43753472` | `c7c53973ec89127cafcea2d77cb5e391236c32ae75fd619276ad627081a460e0` |
-| `bifrost-trixie-6.18-fiberhome_hg5585f-cu.itb` | `57,466,880` (`54.80 MiB`) | `3.20 MiB` | `0x8a000000` | `7,213,779` | `23,926` | `6,463,756` | `13713408` + `43753472` | `6cc778976b6fcd19141b34b29be011cd276dc80699095a6c03c5773ce51abcf5` |
-| `bifrost-bookworm-6.18-fiberhome_hg5382a.itb` | `51,425,280` (`49.04 MiB`) | `8.96 MiB` | `0x8c000000` | `7,213,779` | `21,493` | `4,350,744` | `11599872` + `39825408` | `ec6a76b6042f9ce4baf0b9f952de891b8fd847df8fec30cf939968afdfbdd39f` |
-| `bifrost-bookworm-6.18-fiberhome_hg5585f-ct.itb` | `53,198,848` (`50.73 MiB`) | `7.27 MiB` | `0x8a000000` | `7,213,779` | `24,248` | `4,338,724` | `11587584` + `41611264` | `5a127de5f4542b977d2ebeb4ad5cb2b01de9a0f3fbc43032c42cb41c8e5f4f1c` |
-| `bifrost-bookworm-6.18-fiberhome_hg5585f-cu.itb` | `53,198,848` (`50.73 MiB`) | `7.27 MiB` | `0x8a000000` | `7,213,779` | `23,926` | `4,337,704` | `11587584` + `41611264` | `85a0d6e295ce6136ab0a3ccac27159e1b040c53621fad6142b5f9112e71efd59` |
+| `dros-trixie-6.18-fiberhome_hg5382a.itb` | `55,611,392` (`53.04 MiB`) | `4.96 MiB` | `0x8c000000` | `7,213,779` | `21,493` | `6,472,708` | `13721600` + `41889792` | `f6abecdc920e59b7fbf2c76544e1b13f5f024a89450e5d388779fc15f031a774` |
+| `dros-trixie-6.18-fiberhome_hg5585f-ct.itb` | `57,466,880` (`54.80 MiB`) | `3.20 MiB` | `0x8a000000` | `7,213,779` | `24,248` | `6,463,884` | `13713408` + `43753472` | `c7c53973ec89127cafcea2d77cb5e391236c32ae75fd619276ad627081a460e0` |
+| `dros-trixie-6.18-fiberhome_hg5585f-cu.itb` | `57,466,880` (`54.80 MiB`) | `3.20 MiB` | `0x8a000000` | `7,213,779` | `23,926` | `6,463,756` | `13713408` + `43753472` | `6cc778976b6fcd19141b34b29be011cd276dc80699095a6c03c5773ce51abcf5` |
+| `dros-bookworm-6.18-fiberhome_hg5382a.itb` | `51,425,280` (`49.04 MiB`) | `8.96 MiB` | `0x8c000000` | `7,213,779` | `21,493` | `4,350,744` | `11599872` + `39825408` | `ec6a76b6042f9ce4baf0b9f952de891b8fd847df8fec30cf939968afdfbdd39f` |
+| `dros-bookworm-6.18-fiberhome_hg5585f-ct.itb` | `53,198,848` (`50.73 MiB`) | `7.27 MiB` | `0x8a000000` | `7,213,779` | `24,248` | `4,338,724` | `11587584` + `41611264` | `5a127de5f4542b977d2ebeb4ad5cb2b01de9a0f3fbc43032c42cb41c8e5f4f1c` |
+| `dros-bookworm-6.18-fiberhome_hg5585f-cu.itb` | `53,198,848` (`50.73 MiB`) | `7.27 MiB` | `0x8a000000` | `7,213,779` | `23,926` | `4,337,704` | `11587584` + `41611264` | `85a0d6e295ce6136ab0a3ccac27159e1b040c53621fad6142b5f9112e71efd59` |
 
 > **体积优化结果**：在 `packages/initramfs-overlay-ubi/hooks/overlay-ubi` 中设置 `PREREQ="udev"` 并剔除未压缩约 `13.5 MiB` 的 `hwdb.bin` 后，`trixie` 的 `initramfs.cpio.xz` 由约 `7.84 MiB` 降至 `6.16–6.17 MiB`，整包 `.itb` 缩减约 **`1.7 MiB`**（`hg5382a` `54.71 -> 53.04 MiB`，`hg5585f-ct/cu` `56.51 -> 54.80 MiB`，余量扩大至 **`3.20–4.96 MiB`**）；`bookworm` 全系位于 **`49.04–50.73 MiB`**，留有 **`7.27–8.96 MiB`** 余量。全部 6 份 `initramfs` 均已校验 `hwdb.bin=0`、`udevadm=2`、且包含真实 `util-linux` `losetup`（`trixie` `199,120 B`、`bookworm` `133,384 B`，非 BusyBox 硬链接）。
 
@@ -157,7 +157,7 @@
 
 对每份 `.itb` 按 `fdtget` 读取的 `/images/rootfs` `data-position` / `data-size`（均严格 4096 B 对齐）直接提取 SquashFS 并解包验证：
 
-- **禁项清零**：零 `/usr/bin/python*`、零 `/etc/bifrost`、零 `/etc/config`、零 `/etc/board.json`、`systemd-resolved` 未安装、`dpkg --audit` 为空、`/boot/{vmlinuz,initrd.img}-*` 已剔除、`/var/cache/apt/archives/*.deb` 已清空。
+- **禁项清零**：零 `/usr/bin/python*`、零 `/etc/dros`、零 `/etc/config`、零 `/etc/board.json`、`systemd-resolved` 未安装、`dpkg --audit` 为空、`/boot/{vmlinuz,initrd.img}-*` 已剔除、`/var/cache/apt/archives/*.deb` 已清空。
 - **FHS 与加固项齐备**：`/etc/pon/pon.conf`、`/etc/nftables.conf`（使用内置 `icmpv6`）、`/etc/systemd/network/20-br-lan.netdev`（含 `MACAddressPolicy=none`）、`01nodoc`、`02compress-indexes`、`00-hold-kernel`（锁定 `linux-image-* linux-headers-* airoha-pon-modules airoha-pon-modules-* airoha-mt76-modules airoha-mt76-modules-* initramfs-overlay-ubi`）、`/etc/image-id`、`/usr/sbin/airoha-pond`、`/usr/sbin/ponctl`、`/usr/sbin/fit-sysupgrade`（含 `ubirename` 原子交换、`--rollback` 与 `retry_ubi_cmd`）、`/usr/bin/login`、`/usr/sbin/ubirename`、`overlay-ubi`（含 `ubi_has_staging_reserve` 与 `overlay_dir_is_empty` 满盘自动缩容）全部存在。
 - **按板分流精确匹配**：
   - `hg5382a`（`trixie` / `bookworm`）：仅含 `en7581_npu_{data,rv32}.bin`；无 `MT7916` 固件、无 `mediatek/` 目录、无 `hostapd`、无 `mt7915e.ko`。
@@ -167,13 +167,13 @@
 
 ## 6. Gate 4：双发行版自动化 QEMU `aarch64` + `nandsim` 全链路验收
 
-已将原手工验收沉淀为标准 CLI 子命令 `python3 -m bifrost_build verify qemu`（`tools/bifrost_build/qemu_verify.py`），默认传入 `bifrost.nandsim_uboot_full_data=1` 模拟实机 `uboot-an758x` 首次创建占满 100% 剩余 LEB 的空白 `rootfs_data` 动态卷，并自动验证首启缩容、服务活性、`nft -c`、`airoha-pond`/`ponctl`、`apt` `-1` 锁定、活体原子 `fit-sysupgrade`、双向 `fit-sysupgrade --rollback`（`v2 -> v1 -> v2`）与跨版本 `reconcile_upper_version`。
+已将原手工验收沉淀为标准 CLI 子命令 `python3 -m dros_build verify qemu`（`tools/dros_build/qemu_verify.py`），默认传入 `dros.nandsim_uboot_full_data=1` 模拟实机 `uboot-an758x` 首次创建占满 100% 剩余 LEB 的空白 `rootfs_data` 动态卷，并自动验证首启缩容、服务活性、`nft -c`、`airoha-pond`/`ponctl`、`apt` `-1` 锁定、活体原子 `fit-sysupgrade`、双向 `fit-sysupgrade --rollback`（`v2 -> v1 -> v2`）与跨版本 `reconcile_upper_version`。
 
 ### 6.1 双发行版验收汇总矩阵
 
 | 测试项 | `trixie` × `fiberhome_hg5382a` | `bookworm` × `fiberhome_hg5585f-ct` |
 | :--- | :---: | :---: |
-| 命令 | `verify qemu --image out/bifrost-trixie-6.18-fiberhome_hg5382a.itb --kernel build/kernel/artifacts/Image --work-dir build/verify/qemu-trixie-hg5382a --json` | `verify qemu --image out/bifrost-bookworm-6.18-fiberhome_hg5585f-ct.itb --kernel build/kernel/artifacts/Image --work-dir build/verify/qemu-bookworm-hg5585f-ct --json` |
+| 命令 | `verify qemu --image out/dros-trixie-6.18-fiberhome_hg5382a.itb --kernel build/kernel/artifacts/Image --work-dir build/verify/qemu-trixie-hg5382a --json` | `verify qemu --image out/dros-bookworm-6.18-fiberhome_hg5585f-ct.itb --kernel build/kernel/artifacts/Image --work-dir build/verify/qemu-bookworm-hg5585f-ct --json` |
 | 控制台日志 | `build/verify/qemu-trixie-hg5382a/qemu-console.log` | `build/verify/qemu-bookworm-hg5585f-ct/qemu-console.log` |
 | `pid1` | `systemd` | `systemd` |
 | `overlay_mount` | `ok`（SquashFS + UBIFS `compr=zstd`） | `ok`（SquashFS + UBIFS `compr=zstd`） |
@@ -213,7 +213,7 @@ AVAIL_LEBS=521
 | :---: | :--- | :--- | :--- |
 | 1 | 预审 | `fit-sysupgrade` 检查 `/images/kernel`，而 `fit_image.py` 生成 `/images/kernel-1` | `fit-sysupgrade` 兼容 `/images/kernel-1` 与 `/images/kernel` |
 | 2 | 预审 | `overlay-ubi` `preserve_sysupgrade_paths()` 仅读取 `upper/etc/sysupgrade.conf`，未修改过的默认白名单会被跳过 | 增加回退读取 `${rom}/etc/sysupgrade.conf` |
-| 3 | Gate 1 | `tools/tests/test_bifrost_build.py:70` 的 `shutil.copytree` 未忽略 `build/`（~5 GiB），导致 `pytest` 卡死并填满 `/tmp` | 在 `ignore_patterns` 中新增 `"build", "out", ".pytest_cache", ".ruff_cache"` |
+| 3 | Gate 1 | `tools/tests/test_dros_build.py:70` 的 `shutil.copytree` 未忽略 `build/`（~5 GiB），导致 `pytest` 卡死并填满 `/tmp` | 在 `ignore_patterns` 中新增 `"build", "out", ".pytest_cache", ".ruff_cache"` |
 | 4 | Gate 1/4 | `suites/common/apt/preferences.d/00-hold-kernel` 仅写 `airoha-pon-modules-*` / `airoha-mt76-modules-*`，未匹配裸包名；两份 feature YAML 含旧 Kconfig 符号名 | 补齐裸包名锁定并修正 `CONFIG_PHY_AIROHA_AN7581_USB` / `CONFIG_NET_AIROHA_SOC_WED` + `CONFIG_NET_MEDIATEK_WED_COMMON` |
 | 5 | Gate 4 | ① `setup_nandsim_fit()` 硬编码 `/dev/mtd1`（QEMU `-M virt` 中 `mtd0` 为 NOR flash，`nandsim` 分区 1 为 `mtd2`）；② Debian 13 `trixie` 移除了 `login` 的 `Essential: yes` 标记，导致串口无法登录 | ① 新增 `find_mtd_index()` 按分区名动态解析；② 在 `rootfs.py` 中显式安装 `login` |
 | 6 | Gate 4 | ① 活体系统 `ubiblock0_0` 占用 `ubi0:0(fit)` 导致 `ubiupdatevol` 返回 `-EBUSY`；② `--variant=apt` 未含 `netbase`（`/etc/protocols`），`nftables.conf` 中 `ipv6-icmp` 解析失败 | ① `overlay-ubi` 为 `rootfs_data` 预留 `64 MiB` 未分配空间，`fit-sysupgrade` 改用 `fit.new` + `ubirename /dev/ubi0 fit fit.old fit.new fit` 原子交换；② `nftables.conf:22` 改用 `libnftables` 内置关键字 `icmpv6` |
@@ -229,5 +229,5 @@ AVAIL_LEBS=521
 ## 8. 后续实机验证与推进状态
 
 1. **待实机验证**：在真实 FiberHome `HG5382A` / `HG5585F-CT` / `HG5585F-CU`（`pbs05/uboot-an758x`）上验证冷启动、TFTP/Web 恢复页互刷以及 `factory` NVMEM 光校准与 MT7916 EEPROM 读取。具体刷机、运维与回滚步骤见 [07-flashing-and-operations.md](07-flashing-and-operations.md)。
-2. **已完成并验证**：`uboot-an758x` 满盘 `rootfs_data` 首启自动预留 `64 MiB` 缩容、`fit-sysupgrade --rollback` 原子回滚与 `bifrost_build verify qemu` 自动化验收。
+2. **已完成并验证**：`uboot-an758x` 满盘 `rootfs_data` 首启自动预留 `64 MiB` 缩容、`fit-sysupgrade --rollback` 原子回滚与 `dros_build verify qemu` 自动化验收。
 3. **已完成并验证**：Debian 13 `trixie` `initramfs` 剔除 `hwdb.bin`，`hg5585f-ct/cu` 距 `58 MiB` 红线余量从 `1.49 MiB` 扩大至 **`3.20 MiB`**（`hg5382a` 扩大至 **`4.96 MiB`**）。

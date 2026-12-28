@@ -76,10 +76,10 @@ ENV PYTHONPATH=/workspace/tools \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-COPY docker/entrypoint.sh /usr/local/bin/bifrost-docker-entrypoint
-RUN chmod 0755 /usr/local/bin/bifrost-docker-entrypoint
+COPY docker/entrypoint.sh /usr/local/bin/dros-docker-entrypoint
+RUN chmod 0755 /usr/local/bin/dros-docker-entrypoint
 
 WORKDIR /workspace
 
-ENTRYPOINT ["/usr/local/bin/bifrost-docker-entrypoint"]
+ENTRYPOINT ["/usr/local/bin/dros-docker-entrypoint"]
 CMD ["/bin/bash"]

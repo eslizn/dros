@@ -29,7 +29,7 @@ jobs:
         run: python3 -m pip install "PyYAML>=6.0"
 
       - name: Check kernel tracking policy, latest LTS release, and pbs05 upstreams
-        run: PYTHONPATH=tools python3 -m bifrost_build upstream check --json
+        run: PYTHONPATH=tools python3 -m dros_build upstream check --json
 
       - name: Check pbs05 upstream branch heads
         env:
@@ -62,7 +62,7 @@ jobs:
         run: python3 -m pip install "PyYAML>=6.0"
 
       - name: Fetch locked upstream sources
-        run: PYTHONPATH=tools python3 -m bifrost_build upstream fetch --no-firmware
+        run: PYTHONPATH=tools python3 -m dros_build upstream fetch --no-firmware
 
       - name: Prepare baseline kernel tree and verify 3-layer patch queue
         run: |
@@ -76,11 +76,11 @@ jobs:
           mkdir -p build/sources/patch-verify-tree
           tar -xf "$tarball" -C build/sources/patch-verify-tree --strip-components=1
           git -C build/sources/patch-verify-tree init -q
-          git -C build/sources/patch-verify-tree config user.name "Bifrost CI"
-          git -C build/sources/patch-verify-tree config user.email "ci@bifrost.local"
+          git -C build/sources/patch-verify-tree config user.name "DROS CI"
+          git -C build/sources/patch-verify-tree config user.email "ci@dros.local"
           git -C build/sources/patch-verify-tree add -A
           git -C build/sources/patch-verify-tree commit -q -m "baseline"
-          PYTHONPATH=tools python3 -m bifrost_build upstream verify-patches \
+          PYTHONPATH=tools python3 -m dros_build upstream verify-patches \
             --kernel-tree build/sources/patch-verify-tree \
             --target airoha/an7581 \
             --kernel-stream 6.18

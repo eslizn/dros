@@ -1,4 +1,4 @@
-From: Bifrost OS <bifrost@localhost>
+From: DROS <dros@localhost>
 Subject: [PATCH] arm64: dts: airoha: build FiberHome HG5382A and HG5585F DTBs
 
 Wire an7581-fiberhome-hg5382a.dtb, an7581-fiberhome-hg5585f-ct.dtb, and

@@ -1,16 +1,16 @@
-# Bifrost OS
+# DROS
 
 > **语言 / Language**：**简体中文** | [English](README.en.md)
 
-**面向光猫路由一体机（xPON ONU）的原汁原味、极简精简 Debian（`arm64`）操作系统。**
+**DROS（Debian-based Router Operating System）——基于官方 Debian（`arm64`）裁剪构建的原汁原味、极简路由器与光猫（xPON ONU）操作系统。**
 
-Bifrost OS 基于官方 Debian（Debian 12 `bookworm` 与 Debian 13 `trixie`）构建，完整保留 `glibc`、`systemd` (PID 1)、`apt`/`dpkg`、标准 `initramfs-tools` 与 `openssh-server` 生态，以 `49–55 MiB` 的防掉电单包 FIT（`.itb`）镜像提供光猫接入、硬件流表卸载、安全在线升级与一键回滚，并可与 [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x) 无缝互刷。
+DROS 基于官方 Debian（Debian 12 `bookworm` 与 Debian 13 `trixie`）构建，完整保留 `glibc`、`systemd` (PID 1)、`apt`/`dpkg`、标准 `initramfs-tools` 与 `openssh-server` 生态，以 `49–55 MiB` 的防掉电单包 FIT（`.itb`）镜像提供光猫接入、硬件流表卸载、安全在线升级与一键回滚，并可与 [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x) 无缝互刷。
 
 ---
 
 ## 核心能力
 
-- **原汁原味 Debian 体验**：零私有配置目录（无 `/etc/bifrost/`、无 `/etc/config/`、无 `/etc/board.json`），所有服务直接使用标准 Debian `/etc` 路径，支持在线 `apt install`，目标机零 Python。
+- **原汁原味 Debian 体验**：零私有配置目录（无 `/etc/dros/`、无 `/etc/config/`、无 `/etc/board.json`），所有服务直接使用标准 Debian `/etc` 路径，支持在线 `apt install`，目标机零 Python。
 - **10G xPON 光猫完整接入**：支持 `XG-PON`、`XGS-PON`、`10G-EPON`（`airoha-pond` OMCI/OAM 代理 + `ponctl`），通过内核 NVMEM 原生读取光校准参数，并可在 `/etc/pon/pon.conf` 中自定义 SN / Registration ID / LOID。
 - **线速硬件流表卸载**：基于 `nftables` `flowtable`（`flags offload`）联动 Airoha NPU PPE（有线）与 MT7916 Wi-Fi 6 WED（无线，基于官方 `openwrt/mt76` + 本地补丁集）；按板严格分流有线版与无线版 NPU 固件，避免误刷崩溃。
 - **闪存友好与原子升级回滚**：只读 SquashFS（XZ ARM BCJ）+ 可写 UBIFS（`zstd`）OverlayFS，内存 `volatile` 日志与 `zram` 降低 NAND 磨损；首启自动为 U-Boot 满盘空白卷预留 `64 MiB` 暂存区，支持活体原子 `fit-sysupgrade`、一键 `fit-sysupgrade --rollback`、跨版本配置保留与 `apt-restore-packages`。
@@ -46,13 +46,13 @@ Bifrost OS 基于官方 Debian（Debian 12 `bookworm` 与 Debian 13 `trixie`）�
 | `linux-firmware` | [kernel.org `linux-firmware.git`](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git) (`release-tag`) | `20261224` / `6569e83cfaab`（`2026-12-24`） | 按官方 `YYYYMMDD` 发版 Tag 追踪：EN7581 NPU 基础固件与 MT7916 固件（逐文件 SHA256 校验） |
 | `uboot-an758x` | [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x) (`main`) | `4686fb7f71d7`（`2026-12-19`） | 引导与 UBI 分区契约参照（`64 MiB` `$loadaddr` / `$verifyaddr` 刷写校验窗口，不参与构建） |
 
-> 首次从原厂固件迁移使用的外部工具（`fiberhome-factory`、`an758x-stock2ubi`）不参与构建，详见 [07. 实机刷机、日常运维与故障回滚指南](docs/07-flashing-and-operations.md)。可随时运行 `PYTHONPATH=tools python3 -m bifrost_build upstream status` 查看锁定状态，或运行 `upstream check` 探测 `kernel.org` 与上游远端更新；调整内核追踪策略见 [03. 二维版本矩阵与上游补丁追踪流水线](docs/03-upstream-and-patches.md)。
+> 首次从原厂固件迁移使用的外部工具（`fiberhome-factory`、`an758x-stock2ubi`）不参与构建，详见 [07. 实机刷机、日常运维与故障回滚指南](docs/07-flashing-and-operations.md)。可随时运行 `PYTHONPATH=tools python3 -m dros_build upstream status` 查看锁定状态，或运行 `upstream check` 探测 `kernel.org` 与上游远端更新；调整内核追踪策略见 [03. 二维版本矩阵与上游补丁追踪流水线](docs/03-upstream-and-patches.md)。
 
 ---
 
 ## 新设备接入指南
 
-Bifrost 通过声明式 YAML 组合 **`targets/`（SoC BSP）+ `features/`（即插即用能力）+ `boards/`（板级档案）**。接入一台同平台新设备**无需修改构建流水线代码**。
+DROS 通过声明式 YAML 组合 **`targets/`（SoC BSP）+ `features/`（即插即用能力）+ `boards/`（板级档案）**。接入一台同平台新设备**无需修改构建流水线代码**。
 
 ### 即插即用能力模块（`features/`）
 
@@ -73,7 +73,7 @@ Bifrost 通过声明式 YAML 组合 **`targets/`（SoC BSP）+ `features/`（即
 2. **编写 `board.yaml`**：在 `boards/<vendor>/<model>/board.yaml` 中声明板级信息（推荐通过 `inherits:` 继承公共母板，如 `fiberhome_hg5585f-ct` 实际定义）：
 
    ```yaml
-   apiVersion: bifrost.io/v1alpha1
+   apiVersion: dros.io/v1alpha1
    kind: Board
    id: fiberhome_hg5585f-ct
    variant: CT
@@ -96,16 +96,16 @@ Bifrost 通过声明式 YAML 组合 **`targets/`（SoC BSP）+ `features/`（即
 3. **登记矩阵并校验**：在 `matrix.yaml` 中添加新设备 ID 后运行：
 
    ```bash
-   PYTHONPATH=tools python3 -m bifrost_build validate
-   PYTHONPATH=tools python3 -m bifrost_build board show <new_board_id>
+   PYTHONPATH=tools python3 -m dros_build validate
+   PYTHONPATH=tools python3 -m dros_build board show <new_board_id>
    ```
 
 4. **构建镜像并运行 QEMU 验收**：
 
    ```bash
-   PYTHONPATH=tools python3 -m bifrost_build build image --board <new_board_id> --suite trixie --kernel-stream 6.18
-   PYTHONPATH=tools python3 -m bifrost_build verify qemu \
-     --image out/bifrost-trixie-6.18-<new_board_id>.itb \
+   PYTHONPATH=tools python3 -m dros_build build image --board <new_board_id> --suite trixie --kernel-stream 6.18
+   PYTHONPATH=tools python3 -m dros_build verify qemu \
+     --image out/dros-trixie-6.18-<new_board_id>.itb \
      --kernel build/kernel/artifacts/Image \
      --json
    ```
@@ -140,40 +140,40 @@ Bifrost 通过声明式 YAML 组合 **`targets/`（SoC BSP）+ `features/`（即
 # 一键构建全部 6 个生产 FIT (.itb) 固件包（首次自动构建镜像）
 ./tools/docker-build.sh build-all
 
-# 仅构建指定板型与发行版（可选加 BIFROST_VERIFY_QEMU=1 自动跑完 QEMU 验收）
-BIFROST_BOARDS=fiberhome_hg5382a BIFROST_SUITES=trixie ./tools/docker-build.sh build-all
+# 仅构建指定板型与发行版（可选加 DROS_VERIFY_QEMU=1 自动跑完 QEMU 验收）
+DROS_BOARDS=fiberhome_hg5382a DROS_SUITES=trixie ./tools/docker-build.sh build-all
 
 # 在容器内执行单步命令或进入交互终端
-./tools/docker-build.sh python3 -m bifrost_build validate
+./tools/docker-build.sh python3 -m dros_build validate
 ./tools/docker-build.sh /bin/bash
 ```
 
 也可直接调用原生 `docker` 命令（适合 CI 或不使用包装脚本的平台）：
 
 ```bash
-docker build -t bifrost-builder:latest .
+docker build -t dros-builder:latest .
 docker run --rm --privileged \
   -v "$(pwd):/workspace" \
   -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
-  bifrost-builder:latest build-all
+  dros-builder:latest build-all
 ```
 
 ### 从宿主机源码构建与校验
 
 ```bash
 # 校验配置、查看已解析板卡与构建矩阵
-PYTHONPATH=tools python3 -m bifrost_build validate
-PYTHONPATH=tools python3 -m bifrost_build board list
-PYTHONPATH=tools python3 -m bifrost_build matrix list --json
+PYTHONPATH=tools python3 -m dros_build validate
+PYTHONPATH=tools python3 -m dros_build board list
+PYTHONPATH=tools python3 -m dros_build matrix list --json
 
 # 构建内核、用户态 .deb 与目标 FIT .itb 镜像
-PYTHONPATH=tools python3 -m bifrost_build build kernel --kernel-stream 6.18
-PYTHONPATH=tools python3 -m bifrost_build build packages --out-dir build/debs/userspace
-PYTHONPATH=tools python3 -m bifrost_build build image --board fiberhome_hg5382a --suite trixie --kernel-stream 6.18
+PYTHONPATH=tools python3 -m dros_build build kernel --kernel-stream 6.18
+PYTHONPATH=tools python3 -m dros_build build packages --out-dir build/debs/userspace
+PYTHONPATH=tools python3 -m dros_build build image --board fiberhome_hg5382a --suite trixie --kernel-stream 6.18
 
 # 运行端到端 QEMU 验收（256 MiB NAND 仿真 + 自动缩容 + 升级/回滚/对账）
-PYTHONPATH=tools python3 -m bifrost_build verify qemu \
-  --image out/bifrost-trixie-6.18-fiberhome_hg5382a.itb \
+PYTHONPATH=tools python3 -m dros_build verify qemu \
+  --image out/dros-trixie-6.18-fiberhome_hg5382a.itb \
   --kernel build/kernel/artifacts/Image \
   --json
 ```
@@ -187,7 +187,7 @@ PYTHONPATH=tools python3 -m bifrost_build verify qemu \
 - **上手与运维**：[07. 实机刷机、日常运维与故障回滚指南](docs/07-flashing-and-operations.md)
 - **新设备移植**：[04. 板级扩展规范与烽火双机型移植指南](docs/04-board-porting-guide.md)
 - **架构与机制**：[01. 总体分层架构与原生 Debian 控制面](docs/01-architecture.md) · [02. 闪存布局、内存红线与无损裁剪规范](docs/02-storage-and-trimming.md) · [03. 二维版本矩阵与上游补丁追踪流水线](docs/03-upstream-and-patches.md) · [05. VoIP 电话口（FXS/PCM）技术路线](docs/05-voip-fxs-roadmap.md)
-- **质量与验收**：[06. Bifrost OS M1 端到端验收报告](docs/06-acceptance-report.md)
+- **质量与验收**：[06. DROS M1 端到端验收报告](docs/06-acceptance-report.md)
 
 ---
 

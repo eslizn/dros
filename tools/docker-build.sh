@@ -3,29 +3,29 @@ set -eu
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT="$(CDPATH='' cd -- "${SCRIPT_DIR}/.." && pwd)"
-IMAGE="${BIFROST_DOCKER_IMAGE:-bifrost-builder:latest}"
+IMAGE="${DROS_DOCKER_IMAGE:-dros-builder:latest}"
 
 usage() {
     cat <<'EOF'
 Usage: ./tools/docker-build.sh [--rebuild-image] [command [args...]]
 
-Builds or reuses the multi-arch Bifrost OS Docker builder image and runs commands
+Builds or reuses the multi-arch DROS Docker builder image and runs commands
 inside it with the repository bind-mounted at /workspace.
 
 Examples:
   ./tools/docker-build.sh build-all
-  BIFROST_BOARDS=fiberhome_hg5382a BIFROST_SUITES=trixie ./tools/docker-build.sh build-all
-  BIFROST_VERIFY_QEMU=1 ./tools/docker-build.sh build-all
-  ./tools/docker-build.sh python3 -m bifrost_build validate
-  ./tools/docker-build.sh python3 -m bifrost_build build packages --out-dir build/debs/userspace
+  DROS_BOARDS=fiberhome_hg5382a DROS_SUITES=trixie ./tools/docker-build.sh build-all
+  DROS_VERIFY_QEMU=1 ./tools/docker-build.sh build-all
+  ./tools/docker-build.sh python3 -m dros_build validate
+  ./tools/docker-build.sh python3 -m dros_build build packages --out-dir build/debs/userspace
   ./tools/docker-build.sh --rebuild-image /bin/bash
 
 Environment overrides:
-  BIFROST_DOCKER_IMAGE    Image tag (default: bifrost-builder:latest)
-  BIFROST_KERNEL_STREAM   Kernel stream for build-all (default: 6.18)
-  BIFROST_SUITES          Space-separated Debian suites (default: "trixie bookworm")
-  BIFROST_BOARDS          Space-separated board IDs
-  BIFROST_VERIFY_QEMU     Set to 1 to run QEMU nandsim verification after each image
+  DROS_DOCKER_IMAGE    Image tag (default: dros-builder:latest)
+  DROS_KERNEL_STREAM   Kernel stream for build-all (default: 6.18)
+  DROS_SUITES          Space-separated Debian suites (default: "trixie bookworm")
+  DROS_BOARDS          Space-separated board IDs
+  DROS_VERIFY_QEMU     Set to 1 to run QEMU nandsim verification after each image
   SSH_AUTHORIZED_KEYS     Optional SSH public key(s) injected into admin authorized_keys
 EOF
 }
@@ -62,10 +62,10 @@ if [ "$#" -eq 0 ]; then
 fi
 set -- "${IMAGE}" "$@"
 
-[ "${BIFROST_KERNEL_STREAM+set}" = "set" ] && set -- -e BIFROST_KERNEL_STREAM "$@"
-[ "${BIFROST_SUITES+set}" = "set" ] && set -- -e BIFROST_SUITES "$@"
-[ "${BIFROST_BOARDS+set}" = "set" ] && set -- -e BIFROST_BOARDS "$@"
-[ "${BIFROST_VERIFY_QEMU+set}" = "set" ] && set -- -e BIFROST_VERIFY_QEMU "$@"
+[ "${DROS_KERNEL_STREAM+set}" = "set" ] && set -- -e DROS_KERNEL_STREAM "$@"
+[ "${DROS_SUITES+set}" = "set" ] && set -- -e DROS_SUITES "$@"
+[ "${DROS_BOARDS+set}" = "set" ] && set -- -e DROS_BOARDS "$@"
+[ "${DROS_VERIFY_QEMU+set}" = "set" ] && set -- -e DROS_VERIFY_QEMU "$@"
 [ "${SSH_AUTHORIZED_KEYS+set}" = "set" ] && set -- -e SSH_AUTHORIZED_KEYS "$@"
 
 if [ -t 0 ] && [ -t 1 ]; then

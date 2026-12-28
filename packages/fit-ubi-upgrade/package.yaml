@@ -1,4 +1,4 @@
-apiVersion: bifrost.io/v1alpha1
+apiVersion: dros.io/v1alpha1
 kind: Package
 name: fit-ubi-upgrade
 version: "0.1.0"

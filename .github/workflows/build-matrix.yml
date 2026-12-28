@@ -33,8 +33,8 @@ jobs:
           python3 -m pip install --upgrade pip
           python3 -m pip install "PyYAML>=6.0" pytest ruff
 
-      - name: Validate Bifrost repository
-        run: PYTHONPATH=tools python3 -m bifrost_build validate
+      - name: Validate DROS repository
+        run: PYTHONPATH=tools python3 -m dros_build validate
 
       - name: Run Ruff lint
         run: ruff check tools
@@ -46,7 +46,7 @@ jobs:
         run: |
           shellcheck -s sh \
             packages/initramfs-overlay-ubi/hooks/overlay-ubi \
-            packages/initramfs-overlay-ubi/scripts/bifrost-ubi \
+            packages/initramfs-overlay-ubi/scripts/dros-ubi \
             packages/initramfs-overlay-ubi/scripts/local-bottom/overlay-ubi \
             packages/initramfs-overlay-ubi/sbin/apt-restore-packages \
             packages/airoha-pon-userspace/libexec/pon-line-init \
@@ -59,7 +59,7 @@ jobs:
       - name: Emit deduplicated 2D build matrix
         id: matrix
         run: |
-          plan="$(PYTHONPATH=tools python3 -m bifrost_build matrix list --json)"
+          plan="$(PYTHONPATH=tools python3 -m dros_build matrix list --json)"
           printf 'kernel_jobs=%s\n' "$(printf '%s' "$plan" | jq -c '.kernel_jobs')" >> "$GITHUB_OUTPUT"
           printf 'image_jobs=%s\n' "$(printf '%s' "$plan" | jq -c '.image_jobs')" >> "$GITHUB_OUTPUT"
 
@@ -110,7 +110,7 @@ jobs:
           rustup target add aarch64-unknown-linux-gnu
 
       - name: Fetch locked upstream sources and firmware
-        run: PYTHONPATH=tools python3 -m bifrost_build upstream fetch
+        run: PYTHONPATH=tools python3 -m dros_build upstream fetch
 
       - name: Verify 3-layer zero-fuzz patch queue
         env:
@@ -128,29 +128,29 @@ jobs:
           mkdir -p build/sources/patch-verify-tree
           tar -xf "$tarball" -C build/sources/patch-verify-tree --strip-components=1
           git -C build/sources/patch-verify-tree init -q
-          git -C build/sources/patch-verify-tree config user.name "Bifrost CI"
-          git -C build/sources/patch-verify-tree config user.email "ci@bifrost.local"
+          git -C build/sources/patch-verify-tree config user.name "DROS CI"
+          git -C build/sources/patch-verify-tree config user.email "ci@dros.local"
           git -C build/sources/patch-verify-tree add -A
           git -C build/sources/patch-verify-tree commit -q -m "baseline"
-          PYTHONPATH=tools python3 -m bifrost_build upstream verify-patches \
+          PYTHONPATH=tools python3 -m dros_build upstream verify-patches \
             --kernel-tree build/sources/patch-verify-tree \
             --target "$TARGET" \
             --kernel-stream "$KERNEL_STREAM"
 
       - name: Build kernel, DTBs, out-of-tree kmods, and NPU firmware
         run: |
-          PYTHONPATH=tools python3 -m bifrost_build build kernel \
+          PYTHONPATH=tools python3 -m dros_build build kernel \
             --kernel-stream "${{ matrix.kernel_stream }}" \
             --arch "${{ matrix.arch }}" \
             --cross-compile "${{ steps.meta.outputs.cross_compile }}"
 
-      - name: Build Bifrost userspace .deb packages
-        run: PYTHONPATH=tools python3 -m bifrost_build build packages --out-dir build/debs/userspace
+      - name: Build DROS userspace .deb packages
+        run: PYTHONPATH=tools python3 -m dros_build build packages --out-dir build/debs/userspace
 
       - name: Upload kernel and userspace package artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: bifrost-kernel-${{ steps.meta.outputs.artifact_id }}
+          name: dros-kernel-${{ steps.meta.outputs.artifact_id }}
           path: |
             build/kernel/artifacts
             build/debs/kernel
@@ -184,7 +184,7 @@ jobs:
       - name: Download kernel and package artifacts
         uses: actions/download-artifact@v4
         with:
-          name: bifrost-kernel-${{ steps.meta.outputs.artifact_id }}
+          name: dros-kernel-${{ steps.meta.outputs.artifact_id }}
           path: build
 
       - name: Install rootfs, FIT, and QEMU dependencies
@@ -198,7 +198,7 @@ jobs:
 
       - name: Build per-board Rootfs and FIT .itb image
         run: |
-          PYTHONPATH=tools python3 -m bifrost_build build image \
+          PYTHONPATH=tools python3 -m dros_build build image \
             --board "${{ matrix.board }}" \
             --suite "${{ matrix.suite }}" \
             --kernel-stream "${{ matrix.kernel_stream }}" \
@@ -209,13 +209,13 @@ jobs:
 
       - name: Verify FIT image in QEMU aarch64 + nandsim (Gate 4)
         run: |
-          PYTHONPATH=tools python3 -m bifrost_build verify qemu \
-            --image "out/bifrost-${{ matrix.suite }}-${{ matrix.kernel_stream }}-${{ matrix.board }}.itb" \
+          PYTHONPATH=tools python3 -m dros_build verify qemu \
+            --image "out/dros-${{ matrix.suite }}-${{ matrix.kernel_stream }}-${{ matrix.board }}.itb" \
             --kernel build/kernel/artifacts/Image
 
       - name: Upload FIT image artifact
         uses: actions/upload-artifact@v4
         with:
-          name: bifrost-image-${{ matrix.board }}-${{ matrix.suite }}-${{ matrix.kernel_stream }}
+          name: dros-image-${{ matrix.board }}-${{ matrix.suite }}-${{ matrix.kernel_stream }}
           path: out/*.itb
           if-no-files-found: error

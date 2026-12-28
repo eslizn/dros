@@ -1,16 +1,16 @@
-# Bifrost OS
+# DROS
 
 > **Language / 语言**：[简体中文](README.md) | **English**
 
-**An upstream-faithful, minimalist Debian (`arm64`) operating system for xPON fiber routers and ONUs.**
+**DROS (Debian-based Router Operating System) — an upstream-faithful, minimalist Debian (`arm64`) operating system for xPON fiber routers and ONUs.**
 
-Bifrost OS builds on official Debian (Debian 12 `bookworm` and Debian 13 `trixie`), preserving full `glibc`, `systemd` (PID 1), `apt`/`dpkg`, standard `initramfs-tools`, and `openssh-server` inside a power-cut-safe `49–55 MiB` single FIT (`.itb`) image. It delivers native xPON access, hardware flow offloading, atomic live upgrades with instant rollback, and seamless compatibility with [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x).
+DROS builds on official Debian (Debian 12 `bookworm` and Debian 13 `trixie`), preserving full `glibc`, `systemd` (PID 1), `apt`/`dpkg`, standard `initramfs-tools`, and `openssh-server` inside a power-cut-safe `49–55 MiB` single FIT (`.itb`) image. It delivers native xPON access, hardware flow offloading, atomic live upgrades with instant rollback, and seamless compatibility with [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x).
 
 ---
 
 ## Key Capabilities
 
-- **Authentic Debian Experience**: Zero proprietary config directories (no `/etc/bifrost/`, `/etc/config/`, or `/etc/board.json`). Every subsystem uses standard Debian `/etc` paths, online `apt install` works out of the box, and the target image ships zero Python.
+- **Authentic Debian Experience**: Zero proprietary config directories (no `/etc/dros/`, `/etc/config/`, or `/etc/board.json`). Every subsystem uses standard Debian `/etc` paths, online `apt install` works out of the box, and the target image ships zero Python.
 - **10G xPON ONU Stack**: Supports `XG-PON`, `XGS-PON`, and `10G-EPON` via `airoha-pond` (OMCI/OAM daemon) and `ponctl`, reads factory optical calibration natively through kernel NVMEM, and lets you configure SN / Registration ID / LOID in `/etc/pon/pon.conf`.
 - **Wire-Speed Hardware Offload**: `nftables` `flowtable` (`flags offload`) drives Airoha NPU PPE (wired) and MT7916 Wi-Fi 6 WED (wireless, via official `openwrt/mt76` + local patch queue). Wired and wireless NPU firmware packages are strictly separated per board.
 - **Flash-Friendly & Atomic Upgrades**: Read-only SquashFS (XZ ARM BCJ) + writable UBIFS (`zstd`) OverlayFS with volatile RAM logs and `zram` minimize NAND wear. First boot automatically reserves a `64 MiB` staging area on U-Boot's full-disk empty volume, enabling live atomic `fit-sysupgrade`, one-command `fit-sysupgrade --rollback`, cross-version config preservation, and `apt-restore-packages`.
@@ -46,13 +46,13 @@ All non-APT upstream repositories, source tarballs, and firmware blobs are pinne
 | `linux-firmware` | [kernel.org `linux-firmware.git`](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git) (`release-tag`) | `20261224` / `6569e83cfaab` (`2026-12-24`) | Tracked by official `YYYYMMDD` release tags: EN7581 NPU base firmware and MT7916 blobs (per-file SHA256 verified) |
 | `uboot-an758x` | [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x) (`main`) | `4686fb7f71d7` (`2026-12-19`) | Bootloader and UBI layout contract reference (`64 MiB` `$loadaddr` / `$verifyaddr` verification window; not built) |
 
-> External one-time stock migration tools (`fiberhome-factory`, `an758x-stock2ubi`) are not build dependencies and are documented in [07. Flashing, Daily Operations & Rollback Guide](docs/en/07-flashing-and-operations.md). Run `PYTHONPATH=tools python3 -m bifrost_build upstream status` to inspect locks, or `upstream check` to probe `kernel.org` and upstream remotes. See [03. 2D Build Matrix & Upstream Patch Pipeline](docs/en/03-upstream-and-patches.md) to adjust tracking policy.
+> External one-time stock migration tools (`fiberhome-factory`, `an758x-stock2ubi`) are not build dependencies and are documented in [07. Flashing, Daily Operations & Rollback Guide](docs/en/07-flashing-and-operations.md). Run `PYTHONPATH=tools python3 -m dros_build upstream status` to inspect locks, or `upstream check` to probe `kernel.org` and upstream remotes. See [03. 2D Build Matrix & Upstream Patch Pipeline](docs/en/03-upstream-and-patches.md) to adjust tracking policy.
 
 ---
 
 ## Onboarding New Devices
 
-Bifrost composes declarative YAML layers: **`targets/` (SoC BSP) + `features/` (plug-and-play capabilities) + `boards/` (board profiles)**. Adding a board on an existing SoC requires **zero pipeline code changes**.
+DROS composes declarative YAML layers: **`targets/` (SoC BSP) + `features/` (plug-and-play capabilities) + `boards/` (board profiles)**. Adding a board on an existing SoC requires **zero pipeline code changes**.
 
 ### Plug-and-Play Capability Modules (`features/`)
 
@@ -73,7 +73,7 @@ Bifrost composes declarative YAML layers: **`targets/` (SoC BSP) + `features/` (
 2. **Create `board.yaml`**: Add `boards/<vendor>/<model>/board.yaml` (using `inherits:` to reuse a shared base profile, as shown by `fiberhome_hg5585f-ct`):
 
    ```yaml
-   apiVersion: bifrost.io/v1alpha1
+   apiVersion: dros.io/v1alpha1
    kind: Board
    id: fiberhome_hg5585f-ct
    variant: CT
@@ -96,16 +96,16 @@ Bifrost composes declarative YAML layers: **`targets/` (SoC BSP) + `features/` (
 3. **Register and validate**: Add the board ID to `matrix.yaml`, then validate:
 
    ```bash
-   PYTHONPATH=tools python3 -m bifrost_build validate
-   PYTHONPATH=tools python3 -m bifrost_build board show <new_board_id>
+   PYTHONPATH=tools python3 -m dros_build validate
+   PYTHONPATH=tools python3 -m dros_build board show <new_board_id>
    ```
 
 4. **Build and verify in QEMU**:
 
    ```bash
-   PYTHONPATH=tools python3 -m bifrost_build build image --board <new_board_id> --suite trixie --kernel-stream 6.18
-   PYTHONPATH=tools python3 -m bifrost_build verify qemu \
-     --image out/bifrost-trixie-6.18-<new_board_id>.itb \
+   PYTHONPATH=tools python3 -m dros_build build image --board <new_board_id> --suite trixie --kernel-stream 6.18
+   PYTHONPATH=tools python3 -m dros_build verify qemu \
+     --image out/dros-trixie-6.18-<new_board_id>.itb \
      --kernel build/kernel/artifacts/Image \
      --json
    ```
@@ -140,40 +140,40 @@ The repository provides a multi-arch (`linux/amd64` and Apple Silicon / ARM64 `l
 # Build all 6 production FIT (.itb) images (auto-builds the builder image on first run)
 ./tools/docker-build.sh build-all
 
-# Build a single board/suite (set BIFROST_VERIFY_QEMU=1 to run QEMU verification after build)
-BIFROST_BOARDS=fiberhome_hg5382a BIFROST_SUITES=trixie ./tools/docker-build.sh build-all
+# Build a single board/suite (set DROS_VERIFY_QEMU=1 to run QEMU verification after build)
+DROS_BOARDS=fiberhome_hg5382a DROS_SUITES=trixie ./tools/docker-build.sh build-all
 
 # Run a single step or open an interactive shell inside the container
-./tools/docker-build.sh python3 -m bifrost_build validate
+./tools/docker-build.sh python3 -m dros_build validate
 ./tools/docker-build.sh /bin/bash
 ```
 
 Or invoke `docker` directly (for CI or custom runners):
 
 ```bash
-docker build -t bifrost-builder:latest .
+docker build -t dros-builder:latest .
 docker run --rm --privileged \
   -v "$(pwd):/workspace" \
   -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
-  bifrost-builder:latest build-all
+  dros-builder:latest build-all
 ```
 
 ### Building & Verifying from Source (Native Host)
 
 ```bash
 # Validate repository config, resolved boards, and build matrix
-PYTHONPATH=tools python3 -m bifrost_build validate
-PYTHONPATH=tools python3 -m bifrost_build board list
-PYTHONPATH=tools python3 -m bifrost_build matrix list --json
+PYTHONPATH=tools python3 -m dros_build validate
+PYTHONPATH=tools python3 -m dros_build board list
+PYTHONPATH=tools python3 -m dros_build matrix list --json
 
 # Build kernel, userspace .debs, and a target FIT .itb image
-PYTHONPATH=tools python3 -m bifrost_build build kernel --kernel-stream 6.18
-PYTHONPATH=tools python3 -m bifrost_build build packages --out-dir build/debs/userspace
-PYTHONPATH=tools python3 -m bifrost_build build image --board fiberhome_hg5382a --suite trixie --kernel-stream 6.18
+PYTHONPATH=tools python3 -m dros_build build kernel --kernel-stream 6.18
+PYTHONPATH=tools python3 -m dros_build build packages --out-dir build/debs/userspace
+PYTHONPATH=tools python3 -m dros_build build image --board fiberhome_hg5382a --suite trixie --kernel-stream 6.18
 
 # Run end-to-end QEMU verification (256 MiB NAND sim + auto-resize + upgrade/rollback/reconcile)
-PYTHONPATH=tools python3 -m bifrost_build verify qemu \
-  --image out/bifrost-trixie-6.18-fiberhome_hg5382a.itb \
+PYTHONPATH=tools python3 -m dros_build verify qemu \
+  --image out/dros-trixie-6.18-fiberhome_hg5382a.itb \
   --kernel build/kernel/artifacts/Image \
   --json
 ```

@@ -4,12 +4,12 @@
 
 ## 1. 设计目标与核心约束
 
-Bifrost OS 面向内置光猫（xPON）与千兆/2.5G 交换架构的 ARM64 路由器设备（首期覆盖 FiberHome `HG5382A`、`HG5585F-CT`、`HG5585F-CU`），核心目标是在**不魔改 Debian 核心体验**的前提下，达成小体积、高转发性能、掉电安全以及可追踪上游演进的工程体系。
+DROS（Debian-based Router Operating System，基于 Debian 的路由器操作系统）面向内置光猫（xPON）与千兆/2.5G 交换架构的 ARM64 路由器设备（首期覆盖 FiberHome `HG5382A`、`HG5585F-CT`、`HG5585F-CU`），核心目标是在**不魔改 Debian 核心体验**的前提下，达成小体积、高转发性能、掉电安全以及可追踪上游演进的工程体系。
 
 ### 1.1 五大架构不变量
 
 1. **纯正 Debian 用户态（`arm64`）**：保留完整的 `glibc`、`systemd` (PID 1)、`apt`/`dpkg`、标准 `initramfs-tools` 与 `openssh-server`。
-2. **零私有配置目录、零二次配置劫持**：严禁引入 `/etc/bifrost/` 或 OpenWrt 风格的 `/etc/config/`、`/etc/board.json`。所有子系统直接读取标准 Debian FHS 配置文件，不做类 Netplan 的二次覆盖层。
+2. **零私有配置目录、零二次配置劫持**：严禁引入 `/etc/dros/` 或 OpenWrt 风格的 `/etc/config/`、`/etc/board.json`。所有子系统直接读取标准 Debian FHS 配置文件，不做类 Netplan 的二次覆盖层。
 3. **目标机零 Python、单一职责工具**：宿主机/CI 流水线（`tools/`）使用 Python 3.12 编排构建与补丁追踪；路由器固件内不安装 Python，仅包含标准 POSIX `sh` 脚本、`systemd` 单元与 Rust 二进制（`airoha-pond`/`ponctl`），不设计大而全的私有管家 CLI。
 4. **纯主线 FIT SquashFS 挂载**：借助主线内核 `CONFIG_MTD_UBI_BLOCK=y` 与 `loop` 设备偏移映射，彻底砍掉 OpenWrt 树外 `fitblk.c` 内核补丁。
 5. **100% 兼容 `pbs05/uboot-an758x` 引导契约**：产出可直接通过 `uboot-an758x` Web 恢复页与 `ubiupdatevol` 互刷的单包 FIT（`.itb`）镜像，严格保护 `bl2`、`fip`、`ubootenv*`、`factory` 分区与卷。
@@ -51,7 +51,7 @@ Bifrost OS 面向内置光猫（xPON）与千兆/2.5G 交换架构的 ARM64 路�
 
 `uboot-an758x` 的 Web 恢复实现（`net/lwip/httpd.c`）将上传的单个 `.itb` 文件先写入 UBI `fit.new` 卷，再原子重命名为 `fit` 卷，并在开机时执行 ``ubi read $loadaddr fit && bootm $loadaddr``，同时自动确保 `rootfs_data` 动态卷存在（首次创建时会占满全部剩余空间）。
 
-Bifrost 完全复用该契约，同时以标准 Debian `initramfs-tools` 取代 OpenWrt 定制的早期 `fitblk` 内核挂载：
+DROS 完全复用该契约，同时以标准 Debian `initramfs-tools` 取代 OpenWrt 定制的早期 `fitblk` 内核挂载：
 
 ```text
 BootROM -> BL2 (mtd0) -> BL31 + uboot-an758x (ubi:fip)
@@ -126,7 +126,7 @@ Debian run-init -> /sbin/init (/lib/systemd/systemd, PID 1)
 2. `ExecStart=/usr/sbin/airoha-pond --config /etc/pon/pon.conf --line %i`
 
 ### 5.2 `br-lan` 原生 MAC 保护（防 NPU PPE 卸载失效）
-`HG5382A` 的 `gdm1`、`gdm4`（`lan1`）与 `gdm2`（`pon0`）共用 `factory` NVMEM 中的基础 MAC。`systemd-networkd` 创建虚拟网桥时默认使用 `MACAddressPolicy=persistent`（基于 `machine-id` 哈希伪造随机 MAC），这会破坏 Airoha PPE 二层/三层硬件流表匹配。Bifrost 在 `20-br-lan.netdev` 中强制设置：
+`HG5382A` 的 `gdm1`、`gdm4`（`lan1`）与 `gdm2`（`pon0`）共用 `factory` NVMEM 中的基础 MAC。`systemd-networkd` 创建虚拟网桥时默认使用 `MACAddressPolicy=persistent`（基于 `machine-id` 哈希伪造随机 MAC），这会破坏 Airoha PPE 二层/三层硬件流表匹配。DROS 在 `20-br-lan.netdev` 中强制设置：
 
 ```ini
 [NetDev]
@@ -148,5 +148,5 @@ Linux `nf_flow_table` 要求 `devices = { ... }` 列出存在的底层接口。�
 ### 5.5 无串口开箱网络与 SSH 首启安全策略
 - **默认 LAN**：`br-lan` 默认配置为 `192.168.1.1/24`，并由 `systemd-networkd` 内置 `DHCPServer=yes` 下发地址（避免刷机后无控制台失联）。
 - **SSH 注入策略**：
-  - 构建期传入 `SSH_AUTHORIZED_KEYS` 时，自动写入管理账户 `authorized_keys` 并通过 `/etc/ssh/sshd_config.d/10-bifrost-auth.conf` 禁用密码登录；
+  - 构建期传入 `SSH_AUTHORIZED_KEYS` 时，自动写入管理账户 `authorized_keys` 并通过 `/etc/ssh/sshd_config.d/10-dros-auth.conf` 禁用密码登录；
   - 未传入公钥时，提供默认管理账户并强制执行 `chage -d 0`，保证首次 SSH 登录必须立即修改密码。
