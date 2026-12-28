@@ -1,5 +1,7 @@
 # 07. 实机刷机、日常运维与故障回滚指南
 
+> **语言 / Language**：**简体中文** | [English](en/07-flashing-and-operations.md) · [文档目录](README.md) · [项目主页](../README.md)
+
 > [!WARNING]
 > 刷写光猫固件存在变砖或丢失唯一校准数据的风险。操作前请务必**完整备份原厂全闪存及 `factory` 分区**，并确认设备硬件批次与闪存颗粒型号。
 

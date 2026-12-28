@@ -1,5 +1,7 @@
 # 03. 二维版本矩阵与上游补丁追踪流水线
 
+> **语言 / Language**：**简体中文** | [English](en/03-upstream-and-patches.md) · [文档目录](README.md) · [项目主页](../README.md)
+
 ## 1. 二维正交构建矩阵（内核与发行版解耦）
 
 Bifrost 构建矩阵定义为 **`Kernel Stream × Debian Suite × Board`**，利用 Linux 内核 ABI 稳定性实现跨发行版内核产物共享：
@@ -70,7 +72,21 @@ targets/airoha/an7581/patches/6.18/
 
 ## 5. 四道 CI 自动化验证门禁
 
-1. **Gate 1 — 配置与静态检查**：`python3 -m bifrost_build validate`、`ruff check tools`、`pytest tools/tests`、`shellcheck -s sh`（覆盖所有目标机 POSIX `sh` 脚本与探测脚本）。
+1. **Gate 1 — 配置与静态检查**：
+   ```bash
+   PYTHONPATH=tools python3 -m bifrost_build validate
+   ruff check tools
+   PYTHONPATH=tools pytest -v tools/tests
+   shellcheck -s sh \
+     packages/initramfs-overlay-ubi/hooks/overlay-ubi \
+     packages/initramfs-overlay-ubi/scripts/bifrost-ubi \
+     packages/initramfs-overlay-ubi/scripts/local-bottom/overlay-ubi \
+     packages/initramfs-overlay-ubi/sbin/apt-restore-packages \
+     packages/airoha-pon-userspace/libexec/pon-line-init \
+     packages/fit-ubi-upgrade/sbin/fit-sysupgrade \
+     features/wifi-mt7916-wed/rootfs/usr/libexec/nft-flowtable-wlan-hook \
+     tools/hw-probe/extract-voip-hw.sh
+   ```
 2. **Gate 2 — 内核与驱动编译**：交叉编译 `linux-image-*.deb`（`arm64`）、DTC 编译检查及树外 `openwrt-pon-drivers` / `pbs05/mt76` 编译校验。
 3. **Gate 3 — 包完整性与双内存红线**：`mmdebstrap` 构建完成后校验 `dpkg --audit` 零破损依赖；封装 `.itb` 后调用 `verify_image_gates()` 强断言 **`.itb <= 58 MiB`** 且 **解压后 `Image <= 36 MiB`**。
-4. **Gate 4 — QEMU `arm64` 用户态冒烟**：将目标 Rootfs 在 `qemu-system-aarch64` 中引导至 `systemd` `multi-user.target`，验证 `systemd-networkd`、`nftables`、`airoha-pond --help`、`apt-cache policy` 及无 Python 残留。
+4. **Gate 4 — 自动化 QEMU `nandsim` 验收**：运行 `python3 -m bifrost_build verify qemu --image <itb> --kernel <Image> --json`（`qemu-system-aarch64` + 256 MiB Parallel NAND 仿真），默认开启 `bifrost.nandsim_uboot_full_data=1`，自动核验 `PID 1 = systemd`、满盘 `rootfs_data` 首启自动缩容（`avail_eraseblocks >= 500`）、`systemd-networkd`/`ssh`/`nftables` 与 `nft -c`、`airoha-pond`/`ponctl`、`apt` `-1` 锁定、活体原子 `fit-sysupgrade`、双向 `--rollback`（`v2 -> v1 -> v2`）及 `reconcile_upper_version`。

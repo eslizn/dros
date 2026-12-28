@@ -1,5 +1,7 @@
 # 01. 总体分层架构与原生 Debian 控制面
 
+> **语言 / Language**：**简体中文** | [English](en/01-architecture.md) · [文档目录](README.md) · [项目主页](../README.md)
+
 ## 1. 设计目标与核心约束
 
 Bifrost OS 面向内置光猫（xPON）与千兆/2.5G 交换架构的 ARM64 路由器设备（首期覆盖 FiberHome `HG5382A`、`HG5585F-CT`、`HG5585F-CU`），核心目标是在**不魔改 Debian 核心体验**的前提下，达成小体积、高转发性能、掉电安全以及可追踪上游演进的工程体系。
@@ -47,7 +49,7 @@ Bifrost OS 面向内置光猫（xPON）与千兆/2.5G 交换架构的 ARM64 路�
 
 ## 3. 启动链路：标准 Debian `initramfs-tools` + 主线 `ubiblock`
 
-`uboot-an758x` 的 Web 恢复实现（`net/lwip/httpd.c`）将上传的单个 `.itb` 文件先写入 UBI `fit.new` 卷，再原子重命名为 `fit` 卷，并在开机时执行 `ubi read $loadaddr fit && bootm $loadaddr`，同时自动确保 `rootfs_data` 动态卷存在。
+`uboot-an758x` 的 Web 恢复实现（`net/lwip/httpd.c`）将上传的单个 `.itb` 文件先写入 UBI `fit.new` 卷，再原子重命名为 `fit` 卷，并在开机时执行 ``ubi read $loadaddr fit && bootm $loadaddr``，同时自动确保 `rootfs_data` 动态卷存在（首次创建时会占满全部剩余空间）。
 
 Bifrost 完全复用该契约，同时以标准 Debian `initramfs-tools` 取代 OpenWrt 定制的早期 `fitblk` 内核挂载：
 
@@ -66,7 +68,9 @@ Debian initramfs.cpio.xz (/init -> scripts/local-bottom/overlay-ubi)
   │ 2. dd 提取 FIT 前 256 KiB 头部至 /run/fit.hdr
   │ 3. fdtget 解析 /images/rootfs 的 data-position 与 data-size (按 4096B 对齐)
   │ 4. losetup -r -o "$OFFSET" --sizelimit "$SIZE" 绑定 /dev/loop0 并挂载 SquashFS 为 lowerdir
-  │ 5. 挂载 ubi0:rootfs_data (若为空则自动格式化为 UBIFS, compr=zstd) 至 /run/overlay
+  │ 5. 挂载 ubi0:rootfs_data (UBIFS, compr=zstd) 至 /run/overlay；若剩余未分配 LEB 不足 64 MiB
+  │    且卷为空（主线 fs/ubifs/sb.c 刚自动格式化的 U-Boot 满盘卷）或存在 .factory-reset，
+  │    自动卸载并按预留 64 MiB 原子升级暂存区重建 rootfs_data（全程 udevadm settle + 重试）
   │ 6. 校验 /etc/image-id 与 upper/.base-image-id (跨版本升级安全清理/保留配置，见 02 文档)
   │ 7. 检测恢复出厂标志 (/run/overlay/.factory-reset 或按需重置)
   │ 8. 挂载 overlayfs (lowerdir=/run/rom, upperdir=/run/overlay/upper, workdir=/run/overlay/work) 至 ${rootmnt}
@@ -75,6 +79,8 @@ Debian run-init -> /sbin/init (/lib/systemd/systemd, PID 1)
 ```
 
 > **为什么放弃 `fitblk` 补丁？** `fitblk.c` 是 OpenWrt 的非主线块驱动。既然已选定保留标准 Debian `initramfs-tools`，使用主线自带的 `ubiblock` + `fdtget` + `losetup -r -o` 可以在零内核补丁前提下达到完全一致的零拷贝只读挂载效果，后续追踪新内核 LTS 时块设备层维护成本为零。
+
+> **在线升级与回滚**：`fit-sysupgrade` 会将新镜像写入临时卷 `fit.new`，并在 `udevadm settle` + 重试保护下执行 `ubirename /dev/ubi0 fit fit.old fit.new fit` 原子切换；异常时可直接执行 `fit-sysupgrade --rollback`（校验 `fit.old` 头部后原子互换 `fit`/`fit.old`）秒级回退。
 
 ---
 

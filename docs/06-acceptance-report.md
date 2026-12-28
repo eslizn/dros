@@ -1,5 +1,7 @@
 # 06. Bifrost OS M1 端到端验收报告
 
+> **语言 / Language**：**简体中文** | [English](en/06-acceptance-report.md) · [文档目录](README.md) · [项目主页](../README.md)
+
 > **验收日期**：2026-12-28（含优化轮全矩阵复验）
 > **验收结论**：**全部 4 道端到端验收门禁（Gate 1–4）100% 通过（6/6 生产 FIT `.itb` 镜像 + 双发行版自动化 QEMU 验收）**。
 > **内核基线**：Linux `6.18.67-bifrost-an7581`（`arm64`，294 枚三层零偏移补丁，单一内核 `.deb` 跨 Debian 12 `bookworm` 与 Debian 13 `trixie` 复用）。

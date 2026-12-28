@@ -1,0 +1,119 @@
+# 07. Flashing, Daily Operations & Rollback Guide
+
+> **Language / 语言**：[简体中文](../07-flashing-and-operations.md) | **English** · [Docs Index](README.md) · [Project Home](../../README.en.md)
+
+> [!WARNING]
+> Flashing ONU firmware carries the risk of bricking your device or losing unique factory calibration data. Always **back up the full stock flash and `factory` partition** first, and verify your hardware revision and NAND chip model.
+
+---
+
+## 1. Pre-Flash Hardware Checks & Stock Backup
+
+### 1.1 NAND Chip Check (Important)
+- **FiberHome `HG5382A` notice**: Some batches use Winbond `W29N02KVSIAF` Parallel NAND. Confirm your flash ID matches your `pbs05/uboot-an758x` BL2/U-Boot build via stock Telnet/UART before flashing.
+- **Ethernet port selection**: Connect your PC to a Gigabit LAN port (`lan2`–`lan4`) when accessing `uboot-an758x` Web Recovery, rather than the external 2.5GbE port.
+
+### 1.2 Full Backup & `factory` Conversion
+1. Follow [pbs05/an758x-stock2ubi](https://github.com/pbs05/an758x-stock2ubi) to back up every stock MTD partition and UBI volume (especially `factory`, `bl2`, and a full flash dump).
+2. Convert the stock FiberHome `factory` dump into a standard 1 MiB UBI `factory` volume using [pbs05/fiberhome-factory](https://github.com/pbs05/fiberhome-factory) (optical calibration at `0x0000`, MT7916 EEPROM at `0x1000`, base MAC at `0x2000`, PON SN at `0x2010`).
+
+---
+
+## 2. Flashing Bifrost OS via `uboot-an758x` Web Recovery
+
+1. **Enter recovery mode**: Hold **Reset** ~1 second after power-on, set your PC to `192.168.0.2/24` (or use DHCP), and open `http://192.168.0.1/`.
+2. **Initial layout migration (first time moving from stock only)**:
+   - Run **Rebuild UBI**;
+   - Flash the matching `*-bl31-u-boot.fip`;
+   - Restore the converted 1 MiB calibration image to the **`factory`** UBI volume.
+3. **Upload the matching `.itb` image**:
+   - `HG5382A` → `bifrost-<suite>-6.18-fiberhome_hg5382a.itb` (`loadaddr=0x8c000000`, wired NPU firmware)
+   - `HG5585F-CT` (2.5GbE) → `bifrost-<suite>-6.18-fiberhome_hg5585f-ct.itb` (`loadaddr=0x8a000000`, MT7916 WED NPU firmware)
+   - `HG5585F-CU` (all 1GbE) → `bifrost-<suite>-6.18-fiberhome_hg5585f-cu.itb` (`loadaddr=0x8a000000`, MT7916 WED NPU firmware)
+   - Upload under **Install system**, wait for verification/write to finish (never cut power), then click **Boot system**.
+4. **Automatic `64 MiB` staging reserve on first boot**:
+   - When `uboot-an758x` first creates a dynamic `rootfs_data` volume, it consumes 100% of remaining LEBs as an unformatted volume.
+   - Bifrost's `initramfs` (`overlay-ubi`) detects that the volume is empty and has less than `64 MiB` unallocated, **automatically removes and recreates `rootfs_data` with a `64 MiB` reserve**, and mounts UBIFS (`compr=zstd`) so live atomic `fit-sysupgrade` and `--rollback` work immediately without editing U-Boot env vars.
+
+---
+
+## 3. Day-1 Access & Core Configuration (Native Debian FHS)
+
+### 3.1 Login & Default Network
+- `br-lan` defaults to **`192.168.1.1/24`** with `systemd-networkd`'s built-in DHCPv4 server enabled.
+- **SSH access**:
+  - If `SSH_AUTHORIZED_KEYS` was supplied at build time: sign in as `admin@192.168.1.1` with your key (password login disabled).
+  - Otherwise: default account `admin`, initial password `bifrost`, with **forced password change on first login** (`chage -d 0`), using `sudo` for root.
+- Keep `MACAddressPolicy=none` in `20-br-lan.netdev` so `systemd-networkd` does not synthesize a random bridge MAC and break Airoha NPU PPE offload.
+
+### 3.2 Configuring xPON Registration (`/etc/pon/pon.conf`)
+1. Edit `/etc/pon/pon.conf` with your ISP's mode (`xgpon`, `xgspon`, `epon-10g-1g`, or `epon-10g-10g`), `serial_number`, `registration_id`, `loid` / `loid_password`, etc.
+2. Enable and start the two-stage unit:
+   ```sh
+   sudo systemctl enable --now airoha-pond@line0
+   sudo journalctl -u airoha-pond@line0 -f
+   ```
+   > The service runs `/usr/libexec/pon-line-init line0` first (`ponctl` configures mode/identity and brings up `omci0`/`oam0`), then starts `airoha-pond --config /etc/pon/pon.conf --line line0`.
+3. Inspect optical power and registration state:
+   ```sh
+   sudo pondctl status --line line0
+   sudo pondctl datapath --line line0
+   ```
+
+### 3.3 Internet VLAN, PPPoE & Hardware Offload
+- **VLAN subinterface** (e.g. VLAN 41): Add `30-pon0.41.netdev` and `31-pon0.41.network` under `/etc/systemd/network/` attached to `pon0`, then run `sudo networkctl reload`.
+- **PPPoE**: Configure standard Debian `ppp` files `/etc/ppp/peers/provider` and `/etc/ppp/chap-secrets`, then use `pon provider` / `poff` or `ppp@provider.service`.
+- **Hardware offload check**:
+  - `/etc/nftables.conf` enables `flowtable` `flags offload` on wired ports `{ pon0, lan1, lan2, lan3, lan4 }` (using built-in keyword `icmpv6`).
+  - On `HG5585F`, `hostapd` invokes `/usr/libexec/nft-flowtable-wlan-hook wlan0 wlan1` to enroll wireless interfaces dynamically (ensure `/etc/modprobe.d/mt7915e.conf` sets `options mt7915e wed_enable=Y npu_enable=1`).
+  - Run `sudo nft list flowtables` to confirm active offloaded interfaces.
+
+### 3.4 Online `apt` Packages & Kernel Protection
+```sh
+sudo apt update && sudo apt install -y tcpdump iperf3
+```
+- `02compress-indexes` and `01nodoc` keep `apt update` indexes around ~14 MiB on disk and automatically exclude man/doc/locale bloat on new installs.
+- `00-hold-kernel` pins `linux-image-*`, `airoha-pon-modules`, `airoha-mt76-modules`, and `initramfs-overlay-ubi` at `Pin-Priority: -1` so `apt upgrade` never drifts out of sync with the kernel inside `fit`.
+
+---
+
+## 4. Live Atomic Upgrades, Instant Rollback & Factory Reset
+
+### 4.1 Routine Online Upgrade (Preserves Config & Whitelist)
+```sh
+sudo fit-sysupgrade /tmp/bifrost-trixie-6.18-fiberhome_hg5382a.itb
+sudo reboot
+```
+- Enforces the `<= 58 MiB` ceiling, verifies FIT `/images/kernel-1` and `/images/rootfs` nodes, and rejects mismatched DT `compatible` strings.
+- Exports `apt-mark showmanual` to `/var/backups/apt-manual.list` before flashing.
+- Stages the new image into `fit.new`, settles `udev`, and runs **`ubirename /dev/ubi0 fit fit.old fit.new fit`** atomically (no `ubiblock` `-EBUSY`).
+- On the next boot, `overlay-ubi` detects the new `/etc/image-id`, preserves `/etc`, `/root`, `/home`, and `/etc/sysupgrade.conf` entries, and purges stale `/usr`, `/lib`, and `/var/lib/dpkg` layers. Reinstall prior third-party packages anytime with:
+  ```sh
+  sudo apt-restore-packages
+  ```
+
+### 4.2 One-Command Atomic Rollback (`--rollback`)
+If a new image boots with issues, swap straight back to `fit.old` without re-uploading anything:
+```sh
+sudo fit-sysupgrade --rollback
+sudo reboot
+```
+> `--rollback` validates that `fit.old` holds a valid FIT `/images/rootfs` node, then atomically swaps `fit` and `fit.old` via `ubirename /dev/ubi0 fit fit.old fit.old fit` (running `--rollback` again toggles back).
+
+### 4.3 Reclaiming the `64 MiB` Reserve on Legacy Full-Disk Installs / Factory Reset
+If an older install filled 100% of `ubi0` with `rootfs_data` and `fit-sysupgrade` reports `insufficient free PEBs`:
+- **Option A (CLI reset + auto-resize)**: Back up `/etc`, then run `sudo fit-sysupgrade -n <image.itb>` (or create `/run/overlay/.factory-reset` and reboot). `overlay-ubi` recreates `rootfs_data` with the `64 MiB` reserve on next boot.
+- **Option B (keep config)**: Flash the new `.itb` directly through `uboot-an758x` Web Recovery (`http://192.168.0.1/`).
+
+---
+
+## 5. Offline VoIP SLIC Hardware Probing
+
+Run the host probe script against an unpacked stock FiberHome firmware tree or `.dtb` to locate the onboard SLIC chip, SPI chip-select, and reset GPIOs:
+
+```sh
+./tools/hw-probe/extract-voip-hw.sh /path/to/unpacked-stock-rootfs
+./tools/hw-probe/extract-voip-hw.sh /path/to/stock.dtb
+```
+
+See [05-voip-fxs-roadmap.md](05-voip-fxs-roadmap.md) for the VoIP bring-up roadmap.

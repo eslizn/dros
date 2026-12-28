@@ -1,5 +1,7 @@
 # 02. 闪存布局、内存红线与无损裁剪规范
 
+> **语言 / Language**：**简体中文** | [English](en/02-storage-and-trimming.md) · [文档目录](README.md) · [项目主页](../README.md)
+
 ## 1. 256 MiB Parallel NAND 与 UBI 卷契约
 
 首期三款设备（`HG5382A`、`HG5585F-CT`、`HG5585F-CU`）均采用 **256 MiB 8-bit Parallel NAND**（PEB 大小 `128 KiB`，Page 大小 `2048 B`）。Bifrost 100% 沿用 `pbs05/uboot-an758x` 的分区与 UBI 卷命名契约：
@@ -12,11 +14,12 @@
     ├── [vol: ubootenv]    (dynamic, ~124 KiB)     --> U-Boot 主环境变量 [严禁覆写]
     ├── [vol: ubootenv2]   (dynamic, ~124 KiB)     --> U-Boot 冗余环境变量 [严禁覆写]
     ├── [vol: factory]     (dynamic, 1 MiB)        --> BOSA 光校准 / MT7916 EEPROM / MAC / PON SN [严禁覆写]
-    ├── [vol: fit]         (dynamic, ~40-47 MiB)   --> Bifrost 单包 FIT (.itb): Image.gz + DTB + initrd + SquashFS
-    └── [vol: rootfs_data] (dynamic, ~170+ MiB)    --> U-Boot 自动创建；Bifrost 格式化为 UBIFS (compr=zstd)
+    ├── [vol: fit]         (dynamic, ~49-55 MiB)   --> Bifrost 单包 FIT (.itb): Image.gz + DTB + initrd + SquashFS (上限 58 MiB)
+    ├── [vol: rootfs_data] (dynamic, ~118 MiB)     --> UBIFS (compr=zstd) 可写覆盖层
+    └── [unallocated LEBs] (~64 MiB 预留)           --> 供活体 fit-sysupgrade 暂存 fit.new 并原子切换
 ```
 
-> **提示**：`uboot-an758x` Web 恢复刷机时，上传的新固件会先写入临时卷 `fit.new`，校验通过后原子重命名为 `fit`；通过系统内 `fit-sysupgrade` 升级时也仅操作 `fit` 卷，绝不触碰 `bl2`、`fip`、`ubootenv*`、`factory`。
+> **提示**：`uboot-an758x` Web 恢复刷机时，上传的新固件会先写入临时卷 `fit.new`，校验通过后原子重命名为 `fit`；系统内 `fit-sysupgrade` 同样使用预留的 `64 MiB` 未分配空间暂存 `fit.new`，经 `ubirename /dev/ubi0 fit fit.old fit.new fit` 原子切换，绝不触碰 `bl2`、`fip`、`ubootenv*`、`factory`。首启检测到 U-Boot 创建的空白满盘 `rootfs_data` 时，Bifrost `initramfs` 会自动缩容以腾出该 `64 MiB` 预留空间。
 
 ---
 
@@ -45,7 +48,7 @@
 
 ### 双重 CI 硬门禁
 `tools/bifrost_build/fit_image.py` 的 `verify_image_gates()` 在每次打包时强制断言：
-1. **FIT `.itb` 总体积 `<= 58 MiB`（`60,817,408` B）**：`$verifyaddr - $loadaddr = 0x04000000 (64 MiB)`，超过 64 MiB 会直接覆写校验区导致 U-Boot 刷机失败；留出 6 MiB 安全余量防止边界溢出。
+1. **FIT `.itb` 总体积 `<= 58 MiB`（`60,817,408` B）**：`$verifyaddr - $loadaddr` = `0x04000000`（`64 MiB`），超过 `64 MiB` 会直接覆写校验区导致 U-Boot 刷机失败；留出 `6 MiB` 安全余量防止边界溢出。
 2. **解压后裸内核 `Image` `<= 36 MiB`（`37,748,736` B）**：防止 `HG5382A` 在 `0x8c000000` 解压膨胀（含 BSS）时踩踏 `0x90000000` 处的 `ramdisk`/`fdt` 源数据。内核配置强制开启 `CONFIG_DEBUG_INFO_NONE=y`。
 
 ---
@@ -61,26 +64,29 @@
 1. **禁用弱依赖**（`/etc/apt/apt.conf.d/01norecommends`）：关闭 `Install-Recommends` 与 `Install-Suggests`。
 2. **持久化文档/本地化剔除**（`/etc/dpkg/dpkg.cfg.d/01nodoc`）：通过 `path-exclude` 排除 `/usr/share/doc/*`（保留 `copyright` 满足开源许可证合规）、`/usr/share/man/*`、`/usr/share/info/*`、`/usr/share/locale/*`（保留 `C.UTF-8`）、`/usr/include/*` 及静态库 `*.a`。
 3. **APT 压缩索引与语言精简**（`/etc/apt/apt.conf.d/02compress-indexes`）：开启 `Acquire::GzipIndexes "true";` 与 `APT::Acquire::Languages "none";`，将 `apt update` 索引落盘体积从 ~95 MiB 压缩至 **~14 MiB**，解析速度提升约 3 倍；镜像打包前清空 `/var/lib/apt/lists/*` 与 `/var/cache/apt/archives/*.deb`。
-4. **闪存写保护与高压缩比文件系统**：
+4. **`initramfs` 瘦身、闪存写保护与高压缩比文件系统**：
+   - `packages/initramfs-overlay-ubi/hooks/overlay-ubi` 设置 `PREREQ="udev"` 并剔除未压缩约 `13.5 MiB` 的 `hwdb.bin`（同时在 `copy_exec` 前移除既有 BusyBox 硬链接以确保打入真实 `util-linux` `losetup`）；`trixie` 整包 `.itb` 因此再缩减约 `1.7 MiB`；
    - `journald` 配置 `Storage=volatile`、`RuntimeMaxUse=8M`（杜绝日志写穿 NAND）；
-   - 开启 `CONFIG_ZRAM=m` 挂载 128 MiB `zstd` 压缩内存交换区，防止大包 `dpkg` 解包 OOM 且零闪存磨损；
-   - SquashFS 参数：`mksquashfs -comp xz -b 256K -Xbcj arm -Xdict-size 100%`（ARM 指令流 BCJ 过滤额外缩减 8%~12%）；
+   - 开启 `CONFIG_ZRAM=m` 挂载压缩内存交换区，防止大包 `dpkg` 解包 OOM 且零闪存磨损；
+   - SquashFS 参数：`mksquashfs -comp xz -b 256K -Xbcj arm -noappend`（ARM 指令流 BCJ 过滤显著提升压缩率）；
    - `rootfs_data` UBIFS 参数：`-o compr=zstd`。
 
 ---
 
-## 4. 固件体积预算表（FIT `.itb` 压缩后）
+## 4. 固件实测体积矩阵（FIT `.itb`，红线 `<= 58.00 MiB`）
 
-| 组成模块 | 主要内容 | `HG5382A` (纯有线) | `HG5585F-CT` (2.5G+Wi-Fi) | `HG5585F-CU` (1G+Wi-Fi) |
-| :--- | :--- | :---: | :---: | :---: |
-| Linux Kernel + DTB | `Image.gz` + 板级 `.dtb` | ~6.5 MiB | ~6.6 MiB | ~6.6 MiB |
-| Debian `initramfs` | `initramfs-tools` + `busybox` + `ubiblock`/`fdtget`/`losetup` (`xz`) | ~3.0 MiB | ~3.0 MiB | ~3.0 MiB |
-| Debian 核心底座 | `glibc`, `systemd`, `udev`, `apt`, `dpkg`, `coreutils`, `util-linux`, `kmod` | ~21.5 MiB | ~21.5 MiB | ~21.5 MiB |
-| 路由与运维用户态 | `iproute2`, `nftables`, `ppp`, `dnsmasq-base`, `openssh-server`, `mtd-utils`, `fake-hwclock`, `ca-certificates` | ~5.2 MiB | ~5.2 MiB | ~5.2 MiB |
-| xPON 驱动与协议栈 | `airoha-xpon.ko`, `airoha-paged-bosa.ko`, `airoha-pond`, `ponctl` | ~1.8 MiB | ~1.8 MiB | ~1.8 MiB |
-| 板级固件 / 无线 / USB | NPU 固件 (`en7581` vs `mt7916-npu`), `pbs05/mt76`, `mt7916` fw, `hostapd`, `iw`, `usb3` | ~2.8 MiB | ~8.5 MiB | ~8.3 MiB |
-| **FIT `.itb` 预估总计** | **红线门禁：`<= 58.0 MiB`**（U-Boot 上限 `64.0 MiB`） | **~40.8 MiB** | **~46.6 MiB** | **~46.4 MiB** |
-| **可用 `rootfs_data`** | UBIFS (`compr=zstd`) 透明压缩等效 >250 MiB | **~174 MiB** | **~168 MiB** | **~168 MiB** |
+以下为当前已通过 Gate 3/4 验收的全部 6 份生产镜像实测数据（裸 `Image` = `17.14 MiB`，满足 `<= 36.00 MiB` 红线）：
+
+| 镜像（发行版 × 机型） | Kernel (`Image.gz`) + DTB | `initramfs.cpio.xz` | SquashFS (`rootfs`) | FIT `.itb` 总大小 | 距 `58 MiB` 余量 | `rootfs_data` / 预留区 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `bookworm` × `HG5382A` | `6.90 MiB` | `4.15 MiB` | `37.98 MiB` | **`49.04 MiB`** | `8.96 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
+| `bookworm` × `HG5585F-CT` | `6.90 MiB` | `4.14 MiB` | `39.68 MiB` | **`50.73 MiB`** | `7.27 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
+| `bookworm` × `HG5585F-CU` | `6.90 MiB` | `4.14 MiB` | `39.68 MiB` | **`50.73 MiB`** | `7.27 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
+| `trixie` × `HG5382A` | `6.90 MiB` | `6.17 MiB` | `39.95 MiB` | **`53.04 MiB`** | `4.96 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
+| `trixie` × `HG5585F-CT` | `6.90 MiB` | `6.16 MiB` | `41.73 MiB` | **`54.80 MiB`** | `3.20 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
+| `trixie` × `HG5585F-CU` | `6.90 MiB` | `6.16 MiB` | `41.73 MiB` | **`54.80 MiB`** | `3.20 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
+
+> 各镜像的精确字节数、`/images/rootfs` 对齐偏移及 SHA256 见 [06. M1 端到端验收报告](06-acceptance-report.md)。
 
 ---
 
@@ -90,13 +96,13 @@
 
 Bifrost 通过三重机制彻底根除该问题：
 
-1. **APT 锁定内核层包**（`/etc/apt/preferences.d/00-hold-kernel`）：将 `linux-image-*`、`linux-headers-*`、`airoha-pon-modules-*`、`airoha-mt76-modules-*`、`initramfs-overlay-ubi` 等包设为 `Pin-Priority: -1`（仅允许随 `fit-sysupgrade` 整包原子更新）。
-2. **构建期唯一底座指纹（`/etc/image-id`）**：每次构建向 SquashFS 写入唯一的 `BUILD_ID`（如 `trixie-6.18-hg5382a-<gitsha>-<date>`）。
+1. **APT 锁定内核层包**（`/etc/apt/preferences.d/00-hold-kernel`）：将 `linux-image-*`、`linux-headers-*`、`airoha-pon-modules`、`airoha-pon-modules-*`、`airoha-mt76-modules`、`airoha-mt76-modules-*`、`initramfs-overlay-ubi` 设为 `Pin-Priority: -1`（仅允许随 `fit-sysupgrade` 整包原子更新）。
+2. **构建期唯一底座指纹（`/etc/image-id`）**：每次构建向 SquashFS 写入唯一的 `BUILD_ID`（如 `trixie-6.18-fiberhome_hg5382a-<timestamp>`）。
 3. **`initramfs` 跨版本自动协调流程**（`scripts/local-bottom/overlay-ubi`）：
    - 对比 `/run/rom/etc/image-id` 与 `/run/overlay/upper/.base-image-id`；
    - **若一致**：正常挂载 OverlayFS（同版本小改动完全无损）；
    - **若不一致（检测到固件跨版本升级）**：
      1. 若存在旧 `upper/var/lib/dpkg/status` 或升级前由 `fit-sysupgrade` 生成的包列表，保留备份 `/var/backups/apt-manual.list`；
-     2. 仅保留用户配置与数据目录：`/etc`（排除 `/etc/ld.so.cache`）、`/root`、`/home` 以及 `/etc/sysupgrade.conf` 中声明的白名单路径；
+     2. 仅保留用户配置与数据目录：`/etc`（排除 `/etc/ld.so.cache` 与 `/etc/image-id`）、`/root`、`/home` 以及 `/etc/sysupgrade.conf` 中声明的白名单路径（若上层未修改则回退读取只读底座 `${rom}/etc/sysupgrade.conf`）；
      3. 清理旧 `upperdir` 中的 `/usr`、`/lib`、`/lib64`、`/bin`、`/sbin`、`/var/lib/dpkg`、`/var/lib/apt` 及 `/etc/ld.so.cache`，并将新 `image-id` 写入 `upper/.base-image-id`；
      4. 开机后用户如需恢复此前通过 `apt` 手动安装的第三方软件，只需执行一行 `apt-restore-packages`。

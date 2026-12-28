@@ -1,5 +1,7 @@
 # 04. 板级扩展规范与烽火双机型移植指南
 
+> **语言 / Language**：**简体中文** | [English](en/04-board-porting-guide.md) · [文档目录](README.md) · [项目主页](../README.md)
+
 ## 1. `board.yaml` 规范与继承机制（`bifrost.io/v1alpha1`）
 
 新增一台设备时无需修改流水线代码，只需在 `boards/<vendor>/<model>/` 下添加 `board.yaml` 并在 `matrix.yaml` 中登记。系统支持通过 `inherits` 字段递归继承公共母板配置（例如 `hg5585f-common.yaml` -> `hg5585f-ct` / `hg5585f-cu`），合并规则如下：
@@ -8,37 +10,51 @@
 - **标量（str/int/bool）**：子板覆盖母板；
 - **列表（list）**：`capabilities` 支持去重合并，并允许使用 `!<cap>` 前缀移除母板继承的能力；`lan_ports`、`dt_overlays` 等硬件拓扑列表由子板按需整体覆盖。
 
-### 示例结构
+### 示例结构（变体继承子板）
 
 ```yaml
 apiVersion: bifrost.io/v1alpha1
+kind: Board
 id: fiberhome_hg5585f-ct
-vendor: FiberHome
-model: HG5585F
 variant: CT
 inherits: boards/fiberhome/hg5585f-common.yaml
 
-target:
-  family: airoha
-  subtarget: an7581
-  arch: arm64
-
 boot:
-  format: fit-ubi-external-rootfs
-  kernel_loadaddr: "0x8a000000"
   dtb: an7581-fiberhome-hg5585f-ct.dtb
-  dt_overlays: []
-  max_fit_size_mib: 58
-  max_uncompressed_kernel_mib: 36
-  flash:
-    type: parallel-nand
-    peb_size_kib: 128
-    page_size_bytes: 2048
+
+network:
+  lan_ports:
+    - { netdev: lan1, speed: 2500, phy: maxlinear_gpy211c, bus: gdm4, mdio_addr: 7 }
+    - { netdev: lan2, speed: 1000, switch_port: gsw_port2 }
+    - { netdev: lan3, speed: 1000, switch_port: gsw_port3 }
+    - { netdev: lan4, speed: 1000, switch_port: gsw_port4 }
+
+capabilities:
+  - phy-maxlinear-gpy211
 ```
+
+完整独立板卡定义（如 `boards/fiberhome/hg5382a/board.yaml`）还包含 `vendor`、`model`、`target`（`family`/`subtarget`/`arch`）、`boot.format`（`fit-ubi-external-rootfs`）、`boot.kernel_loadaddr`、`boot.max_fit_size_mib: 58`、`boot.max_uncompressed_kernel_mib: 36`、`boot.flash`（`type: parallel-nand`、`size_mib: 256`、`peb_size_kib: 128`、`page_size_bytes: 2048`）以及 `nvmem` 卷偏移声明。
 
 ---
 
-## 2. 首期三款烽火设备硬件差异对照
+## 2. 即插即用能力模块清单（`features/`）
+
+新板卡在 `capabilities:` 中按硬件组合以下模块，构建系统会自动汇总 Kconfig 片段、`.deb` 包、原生 `/etc` 模板及互斥替换规则：
+
+| Feature ID | 默认启用 | 说明 | 核心包 / 内核配置 |
+| :--- | :---: | :--- | :--- |
+| `router-core` | 随板声明 | 原生 Debian 路由底座（网络、防火墙、PPPoE、DHCP/DNS、UBI Overlay 启动与升级） | `nftables`, `ppp`, `dnsmasq-base`, `initramfs-overlay-ubi`, `fit-ubi-upgrade` |
+| `pon-airoha-xpon` | 随板声明 | Airoha AN7581 xPON MAC 驱动与 Rust OMCI/OAM 代理（`/etc/pon/pon.conf`） | `airoha-pon-modules`, `airoha-pon-userspace` |
+| `pon-frontend-paged-bosa` | 随板声明 | GN28L95 / UX3363 分页 BOSA 光前端支持 | 内置模块于 `airoha-pon-modules` |
+| `offload-airoha-ppe` | 随板声明 | Airoha NPU PPE 有线硬件流表卸载（与 Wi-Fi WED 固件自动互斥） | `airoha-en7581-npu-firmware` |
+| `phy-maxlinear-gpy211` | 随板声明 | MaxLinear GPY211C 外置 2.5GbE PHY（`gdm4` → `lan1`） | `CONFIG_MAXLINEAR_GPHY=y` |
+| `wifi-mt7916-wed` | 随板声明 | MediaTek MT7916D Wi-Fi 6 AP 与 AN7581 NPU WED 无线硬件卸载 | `hostapd`, `iw`, `wireless-regdb`, `airoha-mt76-modules`, `airoha-en7581-mt7916-npu-firmware` |
+| `usb3-storage` | 随板声明 | USB 3.0 主机控制器与移动存储支持 | `CONFIG_USB_XHCI_HCD=m`, `CONFIG_USB_XHCI_MTK=m`, `CONFIG_PHY_AIROHA_AN7581_USB=m`, `CONFIG_USB_STORAGE=m` |
+| `voip-fxs-pcm` | 否（可选） | VoIP FXS/PCM 语音预留（AN7581 ASoC PCM 模块 + `baresip-core`） | `baresip-core`, `alsa-utils`, `CONFIG_SND_SOC=m` |
+
+---
+
+## 3. 首期三款烽火设备硬件差异对照
 
 | 属性维度 | `fiberhome_hg5382a` | `fiberhome_hg5585f-ct` | `fiberhome_hg5585f-cu` |
 | :--- | :--- | :--- | :--- |
@@ -59,7 +75,7 @@ boot:
 
 ---
 
-## 3. `factory` UBI 卷 NVMEM 校准与身份布局
+## 4. `factory` UBI 卷 NVMEM 校准与身份布局
 
 烽火 AN7581 系列共用 1 MiB 的 `ubi:factory` 卷（原厂备份须先经 `pbs05/fiberhome-factory` 工具转换）：
 
@@ -75,16 +91,18 @@ boot:
 
 ---
 
-## 4. 扩展新设备标准操作步骤（SOP）
+## 5. 扩展新设备标准操作步骤（SOP）
 
 ### 场景 A：新增同平台 `AN7581` 设备（如 `HG5585F-USB-SFP` 或 `ZN504XG-D`）
-1. 确认 `targets/airoha/an7581/dts/` 中已从 `ponwrt` 同步对应 `.dts`；
-2. 新建 `boards/<vendor>/<model>/board.yaml`（可 `inherits` 现有公共母板），准确填写 `kernel_loadaddr`、`dtb`、`flash`、`nvmem` 与 `lan_ports`；
-3. 按实际硬件勾选 `capabilities`（如使用 EN7572 光前端则选用对应 frontend feature，纯有线则不要勾选 `wifi-mt7916-wed`）；
-4. 在 `matrix.yaml` 中加入新设备条目并运行：
+1. 确认 `targets/airoha/an7581/dts/` 中已从 `ponwrt` 同步对应 `.dts`（若为新增节点，确保已加入内核 DTS `Makefile` 编译列表）；
+2. 新建 `boards/<vendor>/<model>/board.yaml`（推荐 `inherits` 现有公共母板），准确填写 `kind: Board`、`kernel_loadaddr`、`dtb`、`flash`、`nvmem` 与 `lan_ports`；
+3. 按实际硬件勾选 `capabilities`（纯有线不要勾选 `wifi-mt7916-wed`；若与母板不同，支持 `!<cap>` 移除继承项）；
+4. 在 `matrix.yaml` 中加入新设备条目，依次执行校验、镜像构建与 QEMU 验收：
    ```bash
    PYTHONPATH=tools python3 -m bifrost_build validate
    PYTHONPATH=tools python3 -m bifrost_build board show <new_board_id>
+   PYTHONPATH=tools python3 -m bifrost_build build image --board <new_board_id> --suite trixie --kernel-stream 6.18
+   PYTHONPATH=tools python3 -m bifrost_build verify qemu --image out/bifrost-trixie-6.18-<new_board_id>.itb --kernel build/kernel/artifacts/Image --json
    ```
 
 ### 场景 B：新增异构 SoC 平台（如 `AN7583`、`RTL9617C`）

@@ -1,5 +1,7 @@
 # 05. VoIP 电话口（FXS/PCM）技术路线
 
+> **语言 / Language**：**简体中文** | [English](en/05-voip-fxs-roadmap.md) · [文档目录](README.md) · [项目主页](../README.md)
+
 ## 1. 上下游现状分析
 
 烽火 `HG5585F`（及部分变体）带有 RJ11 语音电话口（FXS）。当前 Linux 6.18 与 `pbs05/ponwrt` 生态对 AN7581 语音子系统的支持处于**“SoC 控制器就绪、板级 SLIC 缺失”**阶段：
@@ -47,7 +49,7 @@
 
 不采用动辄 15~25 MiB 的 Asterisk，Bifrost 的可选 `features/voip-fxs-pcm` Feature 选用 Debian 官方仓库原生的模块化 SIP 终端 **`baresip-core`**：
 
-- **体积优势**：压缩体积仅约 **~1.5 MiB**，即使在 `HG5585F` 上叠加后整包 `.itb` 仍控制在 ~48.1 MiB（远低于 58 MiB 红线）。
+- **体积优势**：压缩体积仅约 **~1.5 MiB**，即使在 `HG5585F` 上叠加后整包 `.itb` 仍控制在 Bookworm `~52.2 MiB` / Trixie `~56.3 MiB`（均低于 `58 MiB` 红线）。
 - **标准 FHS 路径**：配置位于 `/etc/baresip/`（`config`、`accounts`、`modules`）。
 - **音频与信令对接**：
   - 媒体后端直接采用 `alsa` 模块（G.711 A-law/μ-law、G.722）；
