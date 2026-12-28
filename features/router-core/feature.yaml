@@ -1,0 +1,12 @@
+apiVersion: bifrost.io/v1alpha1
+kind: Feature
+id: router-core
+description: "Core native Debian router stack (systemd-networkd, nftables, PPPoE, dnsmasq, initramfs-overlay-ubi, fit-sysupgrade)."
+packages:
+  - nftables
+  - ppp
+  - dnsmasq-base
+  - initramfs-overlay-ubi
+  - fit-ubi-upgrade
+rootfs_dir: rootfs
+kconfig: []

@@ -1,0 +1,42 @@
+name: Upstream Sync
+
+on:
+  schedule:
+    - cron: "0 3 * * 1" # Weekly Monday 03:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-upstreams:
+    name: Check Kernel LTS & pbs05 Upstreams
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML
+        run: python3 -m pip install "PyYAML>=6.0"
+
+      - name: Report locked upstream commits and patch queue status
+        run: PYTHONPATH=tools python3 -m bifrost_build upstream status --json
+
+      - name: Check pbs05 upstream branch heads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for spec in \
+            "pbs05/ponwrt:master" \
+            "pbs05/openwrt-pon-drivers:main" \
+            "pbs05/openwrt-pon-userspace:main" \
+            "pbs05/mt76:master" \
+            "pbs05/uboot-an758x:main"; do
+            repo="${spec%%:*}"
+            branch="${spec##*:}"
+            head_sha="$(gh api "repos/${repo}/commits/${branch}" --jq '.sha' || echo 'unavailable')"
+            printf '%s (%s): %s\n' "$repo" "$branch" "$head_sha"
+          done

@@ -1,0 +1,22 @@
+#!/bin/sh
+# Reinstall user-added Debian packages recorded in /var/backups/apt-manual.list
+# before a cross-version firmware upgrade.
+
+set -eu
+
+LIST_FILE="${1:-/var/backups/apt-manual.list}"
+
+if [ ! -r "$LIST_FILE" ]; then
+	printf 'apt-restore-packages: no package list found at %s\n' "$LIST_FILE" >&2
+	exit 1
+fi
+
+pkgs="$(grep -Ev '^[[:space:]]*(#|$)' "$LIST_FILE" | tr '\n' ' ' || true)"
+if [ -z "$pkgs" ]; then
+	printf 'apt-restore-packages: package list %s is empty\n' "$LIST_FILE"
+	exit 0
+fi
+
+apt-get update
+# shellcheck disable=SC2086
+apt-get install -y $pkgs

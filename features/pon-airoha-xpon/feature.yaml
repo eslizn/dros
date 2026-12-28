@@ -1,0 +1,8 @@
+apiVersion: bifrost.io/v1alpha1
+kind: Feature
+id: pon-airoha-xpon
+description: "Airoha AN7581 xPON MAC driver and Rust OMCI/OAM daemon using /etc/pon/pon.conf."
+packages:
+  - airoha-pon-modules
+  - airoha-pon-userspace
+kconfig: []

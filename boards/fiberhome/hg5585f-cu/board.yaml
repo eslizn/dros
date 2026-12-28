@@ -1,0 +1,15 @@
+apiVersion: bifrost.io/v1alpha1
+kind: Board
+id: fiberhome_hg5585f-cu
+variant: CU
+inherits: boards/fiberhome/hg5585f-common.yaml
+
+boot:
+  dtb: an7581-fiberhome-hg5585f-cu.dtb
+
+network:
+  lan_ports:
+    - { netdev: lan1, speed: 1000, switch_port: gsw_port1 }
+    - { netdev: lan2, speed: 1000, switch_port: gsw_port2 }
+    - { netdev: lan3, speed: 1000, switch_port: gsw_port3 }
+    - { netdev: lan4, speed: 1000, switch_port: gsw_port4 }

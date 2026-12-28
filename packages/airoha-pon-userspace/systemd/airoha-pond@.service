@@ -1,0 +1,18 @@
+[Unit]
+Description=Airoha xPON OMCI/OAM protocol daemon (%i)
+After=systemd-udevd.service network-pre.target
+Before=network.target
+ConditionPathExists=/etc/pon/pon.conf
+
+[Service]
+Type=simple
+RuntimeDirectory=airoha-pond
+ExecStartPre=/usr/libexec/pon-line-init %i
+ExecStart=/usr/sbin/airoha-pond --config /etc/pon/pon.conf --line %i
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

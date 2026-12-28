@@ -1,0 +1,5 @@
+// Keep APT package lists gzip-compressed on flash (~14 MiB instead of ~95 MiB)
+// and skip multi-language package description downloads.
+Acquire::GzipIndexes "true";
+Acquire::CompressionTypes::Order:: "gz";
+APT::Acquire::Languages "none";

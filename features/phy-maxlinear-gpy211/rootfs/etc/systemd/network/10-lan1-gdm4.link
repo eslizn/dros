@@ -1,0 +1,7 @@
+# Pin Airoha GDM4 (external MaxLinear GPY211C 2.5G PHY) netdev name to lan1.
+[Match]
+Property=ID_NET_NAME_PATH=*gdm4*
+Driver=airoha_eth
+
+[Link]
+Name=lan1

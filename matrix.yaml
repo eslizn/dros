@@ -1,0 +1,54 @@
+apiVersion: bifrost.io/v1alpha1
+kind: BuildMatrix
+
+# Dual memory-window gates enforced during FIT image packaging.
+# 1. uboot-an758x loads fit at $loadaddr=0x90000000 and verifies at $verifyaddr=0x94000000 (64 MiB span).
+# 2. HG5382A decompresses kernel at 0x8c000000 (64 MiB below $loadaddr=0x90000000).
+gates:
+  max_fit_size_mib: 58
+  max_uncompressed_kernel_mib: 36
+
+# Kernel tracking streams: forward-looking LTS architecture.
+# Note: Linux 6.12 LTS is intentionally omitted because Airoha AN7581 NPU/PPE/NFC/PCM drivers
+# landed in 6.15-6.18+; reverse-backporting across major networking/mac80211 API breaks is unsafe.
+# The pipeline keeps full multi-kernel support ready for the next annual LTS release.
+kernel_streams:
+  - id: "6.18"
+    tier: 1
+    enabled: true
+    upstream: linux-6.18
+    patch_dir: patches/6.18
+    description: "Linux 6.18 LTS primary production stream (aligned with pbs05/ponwrt)"
+
+  - id: next-lts
+    tier: 2
+    enabled: false
+    upstream: linux-next-lts
+    patch_dir: patches/next-lts
+    description: "Forward-looking slot for the next annual Linux LTS release (e.g. 7.x)"
+
+debian_suites:
+  - id: trixie
+    codename: trixie
+    release: "13"
+    enabled: true
+    tier: 1
+
+  - id: bookworm
+    codename: bookworm
+    release: "12"
+    enabled: true
+    tier: 1
+
+boards:
+  - id: fiberhome_hg5382a
+    path: boards/fiberhome/hg5382a/board.yaml
+    enabled: true
+
+  - id: fiberhome_hg5585f-ct
+    path: boards/fiberhome/hg5585f-ct/board.yaml
+    enabled: true
+
+  - id: fiberhome_hg5585f-cu
+    path: boards/fiberhome/hg5585f-cu/board.yaml
+    enabled: true

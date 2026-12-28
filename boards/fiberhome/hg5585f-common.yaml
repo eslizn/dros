@@ -1,0 +1,48 @@
+apiVersion: bifrost.io/v1alpha1
+kind: BoardTemplate
+vendor: FiberHome
+model: HG5585F
+
+target:
+  family: airoha
+  subtarget: an7581
+  arch: arm64
+
+boot:
+  format: fit-ubi-external-rootfs
+  kernel_loadaddr: "0x8a000000"
+  dt_overlays: []
+  max_fit_size_mib: 58
+  max_uncompressed_kernel_mib: 36
+  flash:
+    type: parallel-nand
+    size_mib: 256
+    peb_size_kib: 128
+    page_size_bytes: 2048
+
+nvmem:
+  pon_data:
+    factory:
+      type: ubi
+      volume: factory
+      size: 1048576
+      cells:
+        pon_calibration: { offset: "0x0000", size: "0x0800" }
+        wifi_eeprom: { offset: "0x1000", size: "0x1000" }
+        base_mac: { offset: "0x2000", size: "0x0006" }
+        pon_serial: { offset: "0x2010", size: "0x0008" }
+        device_serial: { offset: "0x2020", size: "0x0020" }
+
+network:
+  wan_pon:
+    netdev: pon0
+    control_omci: omci0
+    control_oam: oam0
+
+capabilities:
+  - router-core
+  - pon-airoha-xpon
+  - pon-frontend-paged-bosa
+  - offload-airoha-ppe
+  - wifi-mt7916-wed
+  - usb3-storage

@@ -1,0 +1,21 @@
+apiVersion: bifrost.io/v1alpha1
+kind: Package
+name: initramfs-overlay-ubi
+version: "0.1.0"
+arch: all
+depends:
+  - initramfs-tools
+  - busybox
+  - mtd-utils
+  - device-tree-compiler
+description: "Standard Debian initramfs-tools hook mounting FIT SquashFS via mainline ubiblock + loop and UBIFS(zstd) OverlayFS with cross-version upgrade safety."
+install:
+  - src: hooks/overlay-ubi
+    dest: /usr/share/initramfs-tools/hooks/overlay-ubi
+    mode: "0755"
+  - src: scripts/local-bottom/overlay-ubi
+    dest: /usr/share/initramfs-tools/scripts/local-bottom/overlay-ubi
+    mode: "0755"
+  - src: sbin/apt-restore-packages
+    dest: /usr/sbin/apt-restore-packages
+    mode: "0755"

@@ -1,0 +1,23 @@
+apiVersion: bifrost.io/v1alpha1
+kind: Package
+name: airoha-pon-userspace
+version: "0.3.0-bifrost1"
+arch: arm64
+upstream: openwrt-pon-userspace
+depends:
+  - iproute2
+  - airoha-pon-modules
+description: "Upstream Rust airoha-pond and ponctl packaged for Debian systemd with FHS config path /etc/pon/pon.conf."
+patches:
+  - patches/0001-airoha-pond-add-config-flag.md
+install:
+  - src: etc/pon/pon.conf
+    dest: /etc/pon/pon.conf
+    mode: "0640"
+    conffile: true
+  - src: libexec/pon-line-init
+    dest: /usr/libexec/pon-line-init
+    mode: "0755"
+  - src: systemd/airoha-pond@.service
+    dest: /lib/systemd/system/airoha-pond@.service
+    mode: "0644"

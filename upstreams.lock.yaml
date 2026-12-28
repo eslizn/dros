@@ -1,0 +1,83 @@
+apiVersion: bifrost.io/v1alpha1
+kind: UpstreamLock
+updated_at: "2026-12-28"
+
+# Authoritative lockfile for Bifrost OS upstream repositories.
+# Managed by `python3 -m bifrost_build upstream status` and scheduled CI sync workflows.
+upstreams:
+  linux-6.18:
+    role: kernel-base
+    url: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
+    branch: linux-6.18.y
+    tag_pattern: "v6.18.*"
+    commit: null  # Resolved and pinned on first M1 sync via `bifrost-sync`
+    notes: "Primary production LTS kernel stream aligned with pbs05/ponwrt patches-6.18."
+
+  linux-next-lts:
+    role: kernel-base
+    url: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
+    branch: null  # Enable when the next annual Linux LTS branch is announced
+    tag_pattern: "v7.*"
+    commit: null
+    enabled: false
+    notes: "Reserved forward-looking LTS slot; avoids reverse-backporting AN7581 drivers to 6.12."
+
+  ponwrt:
+    role: bsp-patches-and-dts
+    url: https://github.com/pbs05/ponwrt.git
+    branch: master
+    commit: "c2dec6dfb81255ba739eec13f186573318316fb8"
+    committed_at: "2026-12-22T12:32:36Z"
+    extract_paths:
+      - target/linux/airoha/dts
+      - target/linux/airoha/patches-6.18
+      - package/firmware/airoha-en7581-mt7916-npu-firmware
+    notes: "Source of Airoha AN7581 DTS, kernel patches-6.18, and MT7916 NPU firmware recipe."
+
+  openwrt-pon-drivers:
+    role: out-of-tree-kmod
+    url: https://github.com/pbs05/openwrt-pon-drivers.git
+    branch: main
+    commit: "bea1486fc63c4ad4c381fb179848b64b1a64e04b"
+    committed_at: "2026-12-19T11:39:27Z"
+    notes: "Out-of-tree kernel modules: airoha-xpon and airoha-pon-frontends (paged-bosa / en7572)."
+
+  openwrt-pon-userspace:
+    role: userspace-rust
+    url: https://github.com/pbs05/openwrt-pon-userspace.git
+    branch: main
+    commit: "c5c145a5dd551d78ae6384627b3257d3809ffdff"
+    committed_at: "2026-12-19T11:39:27Z"
+    notes: "Rust OMCI/OAM daemon (airoha-pond) and CLI (ponctl). Patched with 5-line --config flag for /etc/pon/pon.conf."
+
+  airoha-mt76:
+    role: out-of-tree-kmod
+    url: https://github.com/pbs05/mt76.git
+    branch: master
+    commit: "5971819bec208570ae56cb391b5a9ee3a2d89101"
+    committed_at: "2026-12-19"
+    notes: "Pinned to the exact revision referenced by pbs05/ponwrt package/kernel/mt76/Makefile (required for AN7581 MT7916 NPU RX queue + WED offload)."
+
+  uboot-an758x:
+    role: bootloader-contract
+    url: https://github.com/pbs05/uboot-an758x.git
+    branch: main
+    commit: "4686fb7f71d7a5f22a223b854fb0e5c291b48b48"
+    committed_at: "2026-12-19T11:42:25Z"
+    notes: "Reference bootloader contract: mtd0=bl2(128K), mtd1=ubi{fip,ubootenv,ubootenv2,factory,fit,rootfs_data}, loadaddr=0x90000000, verifyaddr=0x94000000."
+
+  fiberhome-factory:
+    role: reference-tool
+    url: https://github.com/pbs05/fiberhome-factory.git
+    branch: main
+    commit: "066f670533b753115fc45cbe9d3e571532496009"
+    committed_at: "2026-09-25T01:41:16Z"
+    notes: "Reference tool for converting stock FiberHome factory backups into the 1 MiB UBI factory volume format."
+
+  an758x-stock2ubi:
+    role: reference-tool
+    url: https://github.com/pbs05/an758x-stock2ubi.git
+    branch: main
+    commit: "2d11f7fff7618d2c54f7750dccbcb3c8476f9850"
+    committed_at: "2026-10-16T16:28:33Z"
+    notes: "Reference installer for backing up stock flash and migrating AN758x ONUs to the UBI layout."

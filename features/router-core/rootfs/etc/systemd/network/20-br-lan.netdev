@@ -1,0 +1,6 @@
+# Preserve hardware/NVMEM MAC on br-lan so Airoha NPU PPE bridge/L3 offload matches correctly.
+# systemd-networkd defaults to MACAddressPolicy=persistent (hashed random MAC), which breaks PPE.
+[NetDev]
+Name=br-lan
+Kind=bridge
+MACAddressPolicy=none

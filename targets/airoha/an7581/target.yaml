@@ -1,0 +1,23 @@
+apiVersion: bifrost.io/v1alpha1
+kind: Target
+family: airoha
+subtarget: an7581
+arch: arm64
+debian_arch: arm64
+cross_compile: aarch64-linux-gnu-
+kernel_image_format: Image.gz
+kconfig:
+  - kconfig/base.config
+dts_dir: dts
+patches_root: patches
+out_of_tree_kmods:
+  - name: airoha-pon-modules
+    upstream: openwrt-pon-drivers
+    build_order:
+      - airoha-pon-frontends
+      - airoha-xpon
+  - name: airoha-mt76-modules
+    upstream: airoha-mt76
+    optional_feature: wifi-mt7916-wed
+    install_subdir: updates/airoha-mt76
+notes: "Airoha AN7581 (quad Cortex-A53 + 8-core NPU). Parallel NAND and SPI NAND variants supported."

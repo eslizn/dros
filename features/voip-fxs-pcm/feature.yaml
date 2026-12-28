@@ -1,0 +1,15 @@
+apiVersion: bifrost.io/v1alpha1
+kind: Feature
+id: voip-fxs-pcm
+description: "Optional VoIP FXS/PCM feature pairing AN7581 ASoC PCM module + DT Overlay with Debian baresip-core (/etc/baresip/)."
+enabled_by_default: false
+packages:
+  - baresip-core
+  - alsa-utils
+kconfig_fragment: |
+  CONFIG_SOUND=m
+  CONFIG_SND=m
+  CONFIG_SND_SOC=m
+  CONFIG_SND_SOC_AN7581_PCM=m
+  CONFIG_SND_SOC_SIMPLE_CARD=m
+notes: "Requires board-specific SLIC DT Overlay discovered via tools/hw-probe/extract-voip-hw.sh."

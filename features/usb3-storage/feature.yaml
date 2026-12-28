@@ -1,0 +1,10 @@
+apiVersion: bifrost.io/v1alpha1
+kind: Feature
+id: usb3-storage
+description: "USB 3.0 host controller and removable storage support."
+packages: []
+kconfig_fragment: |
+  CONFIG_USB_XHCI_HCD=m
+  CONFIG_USB_XHCI_MTK=m
+  CONFIG_PHY_AIROHA_USB=m
+  CONFIG_USB_STORAGE=m

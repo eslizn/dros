@@ -1,0 +1,158 @@
+#!/bin/sh
+# Mount read-only FIT SquashFS lowerdir via mainline ubiblock + fdtget + losetup,
+# attach writable UBIFS(zstd) rootfs_data upperdir, reconcile cross-version
+# /etc/image-id changes to prevent dpkg/library shadowing, and mount overlayfs
+# onto ${rootmnt} before Debian run-init starts systemd (PID 1).
+
+set -eu
+
+PREREQ=""
+prereqs() {
+	printf '%s\n' "$PREREQ"
+}
+
+case "${1:-}" in
+prereqs)
+	prereqs
+	exit 0
+	;;
+esac
+
+find_ubi_vol_id() {
+	fuv_target="$1"
+	for fuv_path in /sys/class/ubi/ubi0_*; do
+		[ -r "${fuv_path}/name" ] || continue
+		IFS= read -r fuv_name <"${fuv_path}/name" || continue
+		if [ "$fuv_name" = "$fuv_target" ]; then
+			fuv_base="${fuv_path##*/ubi0_}"
+			printf '%s\n' "$fuv_base"
+			return 0
+		fi
+	done
+	return 1
+}
+
+preserve_sysupgrade_paths() {
+	psp_old_upper="$1"
+	psp_staging="$2"
+	psp_conf="${psp_old_upper}/etc/sysupgrade.conf"
+	[ -r "$psp_conf" ] || return 0
+
+	while IFS= read -r psp_line || [ -n "$psp_line" ]; do
+		case "$psp_line" in
+		"" | "#"*) continue ;;
+		/*) ;;
+		*) continue ;;
+		esac
+		# Strip leading slash and refuse parent traversal entries.
+		psp_rel="${psp_line#/}"
+		case "$psp_rel" in
+		*".."* | "") continue ;;
+		esac
+		if [ -e "${psp_old_upper}/${psp_rel}" ] || [ -L "${psp_old_upper}/${psp_rel}" ]; then
+			psp_parent="${psp_staging}/$(dirname "$psp_rel")"
+			mkdir -p "$psp_parent"
+			cp -a "${psp_old_upper}/${psp_rel}" "${psp_staging}/${psp_rel}"
+		fi
+	done <"$psp_conf"
+}
+
+reconcile_upper_version() {
+	ruv_rom="$1"
+	ruv_overlay="$2"
+	ruv_upper="${ruv_overlay}/upper"
+	ruv_work="${ruv_overlay}/work"
+	ruv_stamp="${ruv_upper}/.base-image-id"
+
+	[ -r "${ruv_rom}/etc/image-id" ] || return 0
+	IFS= read -r ruv_new_id <"${ruv_rom}/etc/image-id" || return 0
+	[ -n "$ruv_new_id" ] || return 0
+
+	if [ -f "${ruv_overlay}/.factory-reset" ]; then
+		rm -rf "$ruv_upper" "$ruv_work" "${ruv_overlay}/.factory-reset"
+		mkdir -p "$ruv_upper" "$ruv_work"
+		printf '%s\n' "$ruv_new_id" >"$ruv_stamp"
+		return 0
+	fi
+
+	mkdir -p "$ruv_upper" "$ruv_work"
+	if [ ! -r "$ruv_stamp" ]; then
+		printf '%s\n' "$ruv_new_id" >"$ruv_stamp"
+		return 0
+	fi
+
+	IFS= read -r ruv_old_id <"$ruv_stamp" || ruv_old_id=""
+	if [ "$ruv_old_id" = "$ruv_new_id" ]; then
+		return 0
+	fi
+
+	# Cross-version firmware upgrade detected: keep user config and whitelisted paths,
+	# purge stale OS/dpkg layers so they cannot shadow the new SquashFS lowerdir.
+	ruv_stage="${ruv_overlay}/.migrate-stage"
+	rm -rf "$ruv_stage"
+	mkdir -p "$ruv_stage"
+
+	for ruv_keep in etc root home; do
+		if [ -e "${ruv_upper}/${ruv_keep}" ]; then
+			cp -a "${ruv_upper}/${ruv_keep}" "${ruv_stage}/${ruv_keep}"
+		fi
+	done
+	rm -f "${ruv_stage}/etc/ld.so.cache" "${ruv_stage}/etc/image-id"
+	preserve_sysupgrade_paths "$ruv_upper" "$ruv_stage"
+
+	rm -rf "$ruv_upper" "$ruv_work"
+	mkdir -p "$ruv_upper" "$ruv_work"
+	if [ -d "$ruv_stage" ]; then
+		cp -a "${ruv_stage}/." "$ruv_upper/"
+		rm -rf "$ruv_stage"
+	fi
+	printf '%s\n' "$ruv_new_id" >"$ruv_stamp"
+}
+
+main() {
+	root_target="${rootmnt:-/root}"
+	rom_dir="/run/rom"
+	overlay_dir="/run/overlay"
+	fit_hdr="/run/fit.hdr"
+
+	fit_vol_id="$(find_ubi_vol_id fit)" || {
+		printf 'overlay-ubi: UBI volume "fit" not found on ubi0\n' >&2
+		exit 1
+	}
+	fit_vol_dev="/dev/ubi0_${fit_vol_id}"
+	ubiblk_dev="/dev/ubiblock0_${fit_vol_id}"
+
+	if [ ! -b "$ubiblk_dev" ]; then
+		ubiblock --create "$fit_vol_dev"
+	fi
+
+	# Extract the FIT FDT header (first 256 KiB) and parse rootfs offset/size.
+	dd if="$ubiblk_dev" of="$fit_hdr" bs=4096 count=64 2>/dev/null
+	rootfs_off="$(fdtget -t u "$fit_hdr" /images/rootfs data-position)"
+	rootfs_size="$(fdtget -t u "$fit_hdr" /images/rootfs data-size)"
+	rm -f "$fit_hdr"
+
+	mkdir -p "$rom_dir" "$overlay_dir"
+	loop_dev="$(losetup -f --show -r -o "$rootfs_off" --sizelimit "$rootfs_size" "$ubiblk_dev")"
+	mount -t squashfs -o ro "$loop_dev" "$rom_dir"
+
+	data_vol_id="$(find_ubi_vol_id rootfs_data)" || {
+		ubimkvol /dev/ubi0 -N rootfs_data -m
+		data_vol_id="$(find_ubi_vol_id rootfs_data)"
+	}
+
+	if ! mount -t ubifs -o compr=zstd "ubi0:rootfs_data" "$overlay_dir" 2>/dev/null; then
+		mkfs.ubifs -q -x zstd -y -r "$overlay_dir" "/dev/ubi0_${data_vol_id}" || true
+		mount -t ubifs -o compr=zstd "ubi0:rootfs_data" "$overlay_dir"
+	fi
+
+	reconcile_upper_version "$rom_dir" "$overlay_dir"
+
+	mkdir -p "${root_target}" "${root_target}/run/initramfs/ro"
+	mount -t overlay overlay \
+		-o "lowerdir=${rom_dir},upperdir=${overlay_dir}/upper,workdir=${overlay_dir}/work" \
+		"$root_target"
+	mount --bind "$rom_dir" "${root_target}/run/initramfs/ro" 2>/dev/null || true
+}
+
+main "$@"

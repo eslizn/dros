@@ -1,0 +1,33 @@
+apiVersion: bifrost.io/v1alpha1
+kind: DebianSuite
+id: trixie
+codename: trixie
+release: "13"
+arch: arm64
+mmdebstrap_variant: apt
+mirrors:
+  main: http://deb.debian.org/debian
+  security: http://security.debian.org/debian-security
+components:
+  - main
+  - non-free-firmware
+base_packages:
+  - systemd
+  - systemd-sysv
+  - udev
+  - kmod
+  - procps
+  - iproute2
+  - initramfs-tools
+  - busybox
+  - ca-certificates
+  - fake-hwclock
+  - systemd-timesyncd
+  - openssh-server
+  - mtd-utils
+  - device-tree-compiler
+  - zram-tools
+excluded_packages:
+  - systemd-resolved
+  - perl
+package_map: {}

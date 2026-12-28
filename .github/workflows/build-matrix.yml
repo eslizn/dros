@@ -1,0 +1,98 @@
+name: Build Matrix
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      build_images:
+        description: "Run M1+ cross-compile kernel & FIT image jobs (requires populated patch queues)"
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  validate:
+    name: Gate 1 - Config, Lint & Tests
+    runs-on: ubuntu-24.04
+    outputs:
+      kernel_jobs: ${{ steps.matrix.outputs.kernel_jobs }}
+      image_jobs: ${{ steps.matrix.outputs.image_jobs }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install validation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          python3 -m pip install --upgrade pip
+          python3 -m pip install "PyYAML>=6.0" pytest ruff
+
+      - name: Validate Bifrost repository
+        run: PYTHONPATH=tools python3 -m bifrost_build validate
+
+      - name: Run Ruff lint
+        run: ruff check tools
+
+      - name: Run pytest suite
+        run: PYTHONPATH=tools pytest -v tools/tests
+
+      - name: Run ShellCheck on target and probe scripts
+        run: |
+          shellcheck -s sh \
+            packages/initramfs-overlay-ubi/hooks/overlay-ubi \
+            packages/initramfs-overlay-ubi/scripts/local-bottom/overlay-ubi \
+            packages/initramfs-overlay-ubi/sbin/apt-restore-packages \
+            packages/airoha-pon-userspace/libexec/pon-line-init \
+            packages/fit-ubi-upgrade/sbin/fit-sysupgrade \
+            features/wifi-mt7916-wed/rootfs/usr/libexec/nft-flowtable-wlan-hook \
+            tools/hw-probe/extract-voip-hw.sh
+
+      - name: Emit deduplicated 2D build matrix
+        id: matrix
+        run: |
+          plan="$(PYTHONPATH=tools python3 -m bifrost_build matrix list --json)"
+          printf 'kernel_jobs=%s\n' "$(printf '%s' "$plan" | jq -c '.kernel_jobs')" >> "$GITHUB_OUTPUT"
+          printf 'image_jobs=%s\n' "$(printf '%s' "$plan" | jq -c '.image_jobs')" >> "$GITHUB_OUTPUT"
+
+  build-kernel:
+    name: Gate 2 - Kernel & Out-of-Tree kmods (${{ matrix.target }} @ ${{ matrix.kernel_stream }})
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && inputs.build_images
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.validate.outputs.kernel_jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build kernel & kmod .deb packages (M1+)
+        run: |
+          echo "Target: ${{ matrix.target }}"
+          echo "Kernel stream: ${{ matrix.kernel_stream }} (${{ matrix.upstream }})"
+          echo "Patch dir: targets/${{ matrix.target }}/${{ matrix.patch_dir }}"
+          echo "M1 step: make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- bindeb-pkg"
+          echo "M1 step: compile openwrt-pon-drivers & pbs05/mt76 -> .deb artifacts"
+
+  build-image:
+    name: Gate 3/4 - Rootfs, FIT<=58MiB & QEMU (${{ matrix.board }} / ${{ matrix.suite }} / ${{ matrix.kernel_stream }})
+    needs: [validate, build-kernel]
+    if: github.event_name == 'workflow_dispatch' && inputs.build_images
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.validate.outputs.image_jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build per-board Rootfs, FIT .itb & verify gates (M1+)
+        run: |
+          echo "Board: ${{ matrix.board }} (suite=${{ matrix.suite }}, loadaddr=${{ matrix.kernel_loadaddr }})"
+          echo "Gates: FIT <= ${{ matrix.max_fit_size_mib }} MiB, raw Image <= ${{ matrix.max_uncompressed_kernel_mib }} MiB"
+          echo "M1 step: mmdebstrap --variant=apt ${{ matrix.suite }} -> mksquashfs xz -> mkimage -E -B 0x1000 -p 0x1000"
+          echo "M1 step: qemu-system-aarch64 smoke boot to systemd multi-user.target"

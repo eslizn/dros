@@ -1,0 +1,8 @@
+apiVersion: bifrost.io/v1alpha1
+kind: Feature
+id: phy-maxlinear-gpy211
+description: "MaxLinear GPY211C external 2.5GbE PHY support (gdm4 -> lan1)."
+packages: []
+rootfs_dir: rootfs
+kconfig_fragment: |
+  CONFIG_MAXLINEAR_GPHY=y

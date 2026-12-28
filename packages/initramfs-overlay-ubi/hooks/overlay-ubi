@@ -1,0 +1,29 @@
+#!/bin/sh
+# initramfs-tools hook for mainline ubiblock + fdtget + losetup FIT SquashFS overlay boot.
+
+set -eu
+
+PREREQ=""
+prereqs() {
+	printf '%s\n' "$PREREQ"
+}
+
+case "${1:-}" in
+prereqs)
+	prereqs
+	exit 0
+	;;
+esac
+
+# shellcheck disable=SC1091
+. /usr/share/initramfs-tools/hook-functions
+
+for tool in ubiblock ubimkvol ubiattach ubiinfo ubidetach fdtget losetup mkfs.ubifs; do
+	if command -v "$tool" >/dev/null 2>&1; then
+		copy_exec "$(command -v "$tool")" /sbin
+	fi
+done
+
+for mod in ubi ubifs squashfs overlay loop; do
+	manual_add_modules "$mod" || true
+done

@@ -1,0 +1,28 @@
+#!/bin/sh
+# Dynamically enroll active wireless netdevs into the nftables hardware flowtable.
+# Invoked from hostapd ExecStartPost= so missing wlan* devices never fail nftables.service at boot.
+
+set -eu
+
+TABLE_FAMILY="${NFT_FLOWTABLE_FAMILY:-inet}"
+TABLE_NAME="${NFT_FLOWTABLE_NAME:-filter}"
+FLOWTABLE_NAME="${NFT_FLOWTABLE_NAME_OBJ:-f}"
+
+if [ "$#" -gt 0 ]; then
+	ifaces="$*"
+else
+	ifaces="wlan0 wlan1"
+fi
+
+if ! command -v nft >/dev/null 2>&1; then
+	exit 0
+fi
+
+for iface in $ifaces; do
+	if [ -d "/sys/class/net/${iface}" ]; then
+		nft add flowtable "$TABLE_FAMILY" "$TABLE_NAME" "$FLOWTABLE_NAME" "{ devices = { ${iface} }; }" || {
+			printf 'nft-flowtable-wlan-hook: failed to enroll %s\n' "$iface" >&2
+			exit 1
+		}
+	fi
+done

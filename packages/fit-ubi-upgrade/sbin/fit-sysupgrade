@@ -1,0 +1,106 @@
+#!/bin/sh
+# Safely flash a new Bifrost FIT (.itb) image into the UBI "fit" volume.
+# Strictly enforces the 58 MiB ceiling (< 64 MiB uboot-an758x $loadaddr/$verifyaddr window),
+# verifies board DT compatible unless --force is given, records manually installed apt packages
+# for optional post-upgrade restore, and never touches bl2/fip/ubootenv*/factory.
+
+set -eu
+
+MAX_FIT_BYTES=60817408
+FORCE=0
+RESET_DATA=0
+IMAGE=""
+
+usage() {
+	printf 'usage: fit-sysupgrade [--force] [-n] <image.itb>\n' >&2
+	exit 2
+}
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+	--force)
+		FORCE=1
+		shift
+		;;
+	-n | --reset-data)
+		RESET_DATA=1
+		shift
+		;;
+	-h | --help)
+		usage
+		;;
+	-*)
+		usage
+		;;
+	*)
+		IMAGE="$1"
+		shift
+		;;
+	esac
+done
+
+[ -n "$IMAGE" ] || usage
+[ -r "$IMAGE" ] || {
+	printf 'fit-sysupgrade: cannot read image %s\n' "$IMAGE" >&2
+	exit 1
+}
+
+img_size="$(wc -c <"$IMAGE" | tr -d ' ')"
+if [ "$img_size" -le 0 ] || [ "$img_size" -gt "$MAX_FIT_BYTES" ]; then
+	printf 'fit-sysupgrade: image size %s exceeds %s bytes (58 MiB U-Boot safety limit)\n' \
+		"$img_size" "$MAX_FIT_BYTES" >&2
+	exit 1
+fi
+
+# Verify FIT header structure contains /images/kernel and /images/rootfs.
+fdtget "$IMAGE" /images/kernel type >/dev/null
+fdtget "$IMAGE" /images/rootfs data-position >/dev/null
+fdtget "$IMAGE" /images/rootfs data-size >/dev/null
+
+# Verify board compatible matches current device tree unless explicitly forced.
+if [ "$FORCE" -ne 1 ] && [ -r /proc/device-tree/compatible ]; then
+	board_compat="$(tr '\0' '\n' </proc/device-tree/compatible | head -n 1)"
+	fit_compat="$(fdtget "$IMAGE" /configurations/config-1 compatible 2>/dev/null || true)"
+	if [ -n "$fit_compat" ] && [ -n "$board_compat" ]; then
+		case " $fit_compat " in
+		*" $board_compat "*) ;;
+		*)
+			printf 'fit-sysupgrade: image compatible (%s) does not match board (%s)\n' \
+				"$fit_compat" "$board_compat" >&2
+			exit 1
+			;;
+		esac
+	fi
+fi
+
+# Locate UBI "fit" volume without hardcoding volume number.
+fit_vol_dev=""
+for vol_dir in /sys/class/ubi/ubi0_*; do
+	[ -r "${vol_dir}/name" ] || continue
+	IFS= read -r vol_name <"${vol_dir}/name" || continue
+	if [ "$vol_name" = "fit" ]; then
+		fit_vol_dev="/dev/ubi0_${vol_dir##*/ubi0_}"
+		break
+	fi
+done
+
+[ -c "$fit_vol_dev" ] || {
+	printf 'fit-sysupgrade: UBI volume "fit" not found\n' >&2
+	exit 1
+}
+
+# Archive manually installed apt packages so user can run `apt-restore-packages` after upgrade.
+if command -v apt-mark >/dev/null 2>&1; then
+	mkdir -p /var/backups
+	apt-mark showmanual | sort -u >/var/backups/apt-manual.list.tmp
+	mv /var/backups/apt-manual.list.tmp /var/backups/apt-manual.list
+fi
+
+if [ "$RESET_DATA" -eq 1 ] && [ -d /run/overlay ]; then
+	touch /run/overlay/.factory-reset
+fi
+
+ubiupdatevol "$fit_vol_dev" "$IMAGE"
+sync
+printf 'fit-sysupgrade: wrote %s (%s bytes) to %s. Reboot to activate.\n' \
+	"$IMAGE" "$img_size" "$fit_vol_dev"

@@ -1,0 +1,18 @@
+apiVersion: bifrost.io/v1alpha1
+kind: Board
+id: fiberhome_hg5585f-ct
+variant: CT
+inherits: boards/fiberhome/hg5585f-common.yaml
+
+boot:
+  dtb: an7581-fiberhome-hg5585f-ct.dtb
+
+network:
+  lan_ports:
+    - { netdev: lan1, speed: 2500, phy: maxlinear_gpy211c, bus: gdm4, mdio_addr: 7 }
+    - { netdev: lan2, speed: 1000, switch_port: gsw_port2 }
+    - { netdev: lan3, speed: 1000, switch_port: gsw_port3 }
+    - { netdev: lan4, speed: 1000, switch_port: gsw_port4 }
+
+capabilities:
+  - phy-maxlinear-gpy211

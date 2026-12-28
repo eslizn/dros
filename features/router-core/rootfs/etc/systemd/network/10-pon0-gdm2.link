@@ -1,0 +1,7 @@
+# Pin Airoha GDM2 optical WAN data-path netdev name to pon0.
+[Match]
+Property=ID_NET_NAME_PATH=*gdm2*
+Driver=airoha_eth
+
+[Link]
+Name=pon0

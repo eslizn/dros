@@ -1,0 +1,34 @@
+# Build outputs and caches
+build/
+out/
+.cache/
+worktrees/
+*.deb
+*.itb
+*.its.tmp
+*.dtb
+*.dtbo
+*.squashfs
+*.cpio.xz
+*.img
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+.ruff_cache/
+tools/*.egg-info/
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+
+# Local secrets / SSH keys injected at build time
+local/
+*.pem
+authorized_keys

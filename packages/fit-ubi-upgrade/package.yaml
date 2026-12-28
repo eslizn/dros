@@ -1,0 +1,13 @@
+apiVersion: bifrost.io/v1alpha1
+kind: Package
+name: fit-ubi-upgrade
+version: "0.1.0"
+arch: all
+depends:
+  - mtd-utils
+  - device-tree-compiler
+description: "Single-responsibility POSIX sh FIT-on-UBI upgrade utility protecting bl2, fip, ubootenv*, and factory volumes."
+install:
+  - src: sbin/fit-sysupgrade
+    dest: /usr/sbin/fit-sysupgrade
+    mode: "0755"
