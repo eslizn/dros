@@ -9,11 +9,94 @@ set -eu
 MAX_FIT_BYTES=60817408
 FORCE=0
 RESET_DATA=0
+ROLLBACK=0
 IMAGE=""
 
 usage() {
-	printf 'usage: fit-sysupgrade [--force] [-n] <image.itb>\n' >&2
+	printf 'usage: fit-sysupgrade [--force] [-n] <image.itb> | fit-sysupgrade --rollback\n' >&2
 	exit 2
+}
+
+find_ubi_vol_id() {
+	fuv_target="$1"
+	for fuv_dir in /sys/class/ubi/ubi0_*; do
+		[ -r "${fuv_dir}/name" ] || continue
+		IFS= read -r fuv_name <"${fuv_dir}/name" || continue
+		if [ "$fuv_name" = "$fuv_target" ]; then
+			printf '%s\n' "${fuv_dir##*/ubi0_}"
+			return 0
+		fi
+	done
+	return 1
+}
+
+settle_udev() {
+	if command -v udevadm >/dev/null 2>&1; then
+		udevadm settle --timeout=5 2>/dev/null || true
+	fi
+}
+
+wait_for_char_dev() {
+	wfcd_path="$1"
+	wfcd_tries=10
+	wfcd_i=0
+	while [ "$wfcd_i" -lt "$wfcd_tries" ]; do
+		[ -c "$wfcd_path" ] && return 0
+		sleep 1
+		wfcd_i=$((wfcd_i + 1))
+	done
+	return 1
+}
+
+retry_ubi_cmd() {
+	ruc_i=0
+	while [ "$ruc_i" -lt 6 ]; do
+		settle_udev
+		if "$@"; then
+			return 0
+		fi
+		sleep 1
+		ruc_i=$((ruc_i + 1))
+	done
+	printf 'fit-sysupgrade: command failed after 6 attempts: %s\n' "$*" >&2
+	return 1
+}
+
+do_rollback() {
+	rb_fit_id="$(find_ubi_vol_id fit || true)"
+	rb_old_id="$(find_ubi_vol_id fit.old || true)"
+	if [ -z "$rb_fit_id" ] || [ -z "$rb_old_id" ]; then
+		printf 'fit-sysupgrade: rollback requires both "fit" and "fit.old" volumes on ubi0\n' >&2
+		exit 1
+	fi
+	rb_old_dev="/dev/ubi0_${rb_old_id}"
+	if [ ! -c "$rb_old_dev" ]; then
+		printf 'fit-sysupgrade: rollback device %s not found\n' "$rb_old_dev" >&2
+		exit 1
+	fi
+	if ! command -v ubirename >/dev/null 2>&1; then
+		printf 'fit-sysupgrade: ubirename not available for atomic rollback\n' >&2
+		exit 1
+	fi
+
+	rb_hdr="/run/fit-old.hdr"
+	rm -f "$rb_hdr"
+	dd if="$rb_old_dev" of="$rb_hdr" bs=4096 count=64 2>/dev/null || {
+		rm -f "$rb_hdr"
+		printf 'fit-sysupgrade: failed to read header from %s\n' "$rb_old_dev" >&2
+		exit 1
+	}
+	if ! fdtget "$rb_hdr" /images/rootfs data-size >/dev/null 2>&1; then
+		rm -f "$rb_hdr"
+		printf 'fit-sysupgrade: fit.old (%s) does not contain a valid FIT /images/rootfs node\n' \
+			"$rb_old_dev" >&2
+		exit 1
+	fi
+	rm -f "$rb_hdr"
+
+	retry_ubi_cmd ubirename /dev/ubi0 fit fit.old fit.old fit
+	sync
+	printf 'fit-sysupgrade: atomically swapped "fit" and "fit.old". Reboot to activate previous firmware.\n'
 }
 
 while [ "$#" -gt 0 ]; do
@@ -24,6 +107,10 @@ while [ "$#" -gt 0 ]; do
 		;;
 	-n | --reset-data)
 		RESET_DATA=1
+		shift
+		;;
+	--rollback)
+		ROLLBACK=1
 		shift
 		;;
 	-h | --help)
@@ -38,6 +125,14 @@ while [ "$#" -gt 0 ]; do
 		;;
 	esac
 done
+
+if [ "$ROLLBACK" -eq 1 ]; then
+	if [ -n "$IMAGE" ] || [ "$RESET_DATA" -eq 1 ]; then
+		usage
+	fi
+	do_rollback
+	exit 0
+fi
 
 [ -n "$IMAGE" ] || usage
 [ -r "$IMAGE" ] || {
@@ -75,19 +170,6 @@ if [ "$FORCE" -ne 1 ] && [ -r /proc/device-tree/compatible ]; then
 	fi
 fi
 
-find_ubi_vol_id() {
-	fuv_target="$1"
-	for fuv_dir in /sys/class/ubi/ubi0_*; do
-		[ -r "${fuv_dir}/name" ] || continue
-		IFS= read -r fuv_name <"${fuv_dir}/name" || continue
-		if [ "$fuv_name" = "$fuv_target" ]; then
-			printf '%s\n' "${fuv_dir##*/ubi0_}"
-			return 0
-		fi
-	done
-	return 1
-}
-
 # Locate UBI "fit" volume without hardcoding volume number.
 fit_vol_id="$(find_ubi_vol_id fit || true)"
 fit_vol_dev=""
@@ -113,30 +195,36 @@ ubiblk_dev="/dev/ubiblock0_${fit_vol_id}"
 if [ -b "$ubiblk_dev" ] && command -v ubirename >/dev/null 2>&1; then
 	# Live-mounted fit volume is held open by ubiblock; stage fit.new and swap atomically.
 	if find_ubi_vol_id fit.old >/dev/null 2>&1; then
-		ubirmvol /dev/ubi0 -N fit.old || {
+		retry_ubi_cmd ubirmvol /dev/ubi0 -N fit.old || {
 			printf 'fit-sysupgrade: cannot remove busy fit.old; reboot before upgrading again\n' >&2
 			exit 1
 		}
 	fi
 	if find_ubi_vol_id fit.new >/dev/null 2>&1; then
-		ubirmvol /dev/ubi0 -N fit.new
+		retry_ubi_cmd ubirmvol /dev/ubi0 -N fit.new
 	fi
 	ubimkvol /dev/ubi0 -N fit.new -s "$img_size" || {
-		printf 'fit-sysupgrade: insufficient free PEBs on ubi0 to stage fit.new (%s bytes)\n' "$img_size" >&2
+		printf 'fit-sysupgrade: insufficient free PEBs on ubi0 to stage fit.new (%s bytes); run "fit-sysupgrade -n" to factory-reset/resize rootfs_data on next boot or flash via U-Boot Web Recovery\n' \
+			"$img_size" >&2
 		exit 1
 	}
 	new_vol_id="$(find_ubi_vol_id fit.new)"
 	new_vol_dev="/dev/ubi0_${new_vol_id}"
-	if ! ubiupdatevol "$new_vol_dev" "$IMAGE"; then
-		ubirmvol /dev/ubi0 -N fit.new >/dev/null 2>&1 || true
+	wait_for_char_dev "$new_vol_dev" || {
+		retry_ubi_cmd ubirmvol /dev/ubi0 -N fit.new >/dev/null 2>&1 || true
+		printf 'fit-sysupgrade: staged device %s did not appear\n' "$new_vol_dev" >&2
+		exit 1
+	}
+	if ! retry_ubi_cmd ubiupdatevol "$new_vol_dev" "$IMAGE"; then
+		retry_ubi_cmd ubirmvol /dev/ubi0 -N fit.new >/dev/null 2>&1 || true
 		exit 1
 	fi
-	ubirename /dev/ubi0 fit fit.old fit.new fit
+	retry_ubi_cmd ubirename /dev/ubi0 fit fit.old fit.new fit
 	sync
 	printf 'fit-sysupgrade: staged %s (%s bytes) as %s and atomically swapped to "fit". Reboot to activate.\n' \
 		"$IMAGE" "$img_size" "$new_vol_dev"
 else
-	ubiupdatevol "$fit_vol_dev" "$IMAGE"
+	retry_ubi_cmd ubiupdatevol "$fit_vol_dev" "$IMAGE"
 	sync
 	printf 'fit-sysupgrade: wrote %s (%s bytes) to %s. Reboot to activate.\n' \
 		"$IMAGE" "$img_size" "$fit_vol_dev"

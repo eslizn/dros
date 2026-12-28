@@ -80,6 +80,54 @@ wait_for_path() {
 	return 1
 }
 
+settle_udev() {
+	if command -v udevadm >/dev/null 2>&1; then
+		udevadm settle --timeout=5 2>/dev/null || true
+	fi
+}
+
+retry_ubi_cmd() {
+	ruc_i=0
+	while [ "$ruc_i" -lt 6 ]; do
+		settle_udev
+		if "$@"; then
+			return 0
+		fi
+		sleep 1
+		ruc_i=$((ruc_i + 1))
+	done
+	printf 'overlay-ubi: command failed after 6 attempts: %s\n' "$*" >&2
+	return 1
+}
+
+stream_fit_to_ubi() {
+	sftu_src="$1"
+	sftu_vol_dev="$2"
+	sftu_bytes="$3"
+	sftu_i=0
+	while [ "$sftu_i" -lt 6 ]; do
+		settle_udev
+		if dd if="$sftu_src" bs=65536 2>/dev/null | ubiupdatevol "$sftu_vol_dev" -s "$sftu_bytes" -; then
+			return 0
+		fi
+		sleep 1
+		sftu_i=$((sftu_i + 1))
+	done
+	printf 'overlay-ubi: failed to stream FIT image %s to %s after 6 attempts\n' \
+		"$sftu_src" "$sftu_vol_dev" >&2
+	return 1
+}
+
+overlay_dir_is_empty() {
+	odie_dir="$1"
+	for odie_entry in "$odie_dir"/* "$odie_dir"/.[!.]* "$odie_dir"/..?*; do
+		if [ -e "$odie_entry" ] || [ -L "$odie_entry" ]; then
+			return 1
+		fi
+	done
+	return 0
+}
+
 setup_nandsim_fit() {
 	snf_src="$1"
 	if command -v modprobe >/dev/null 2>&1; then
@@ -144,12 +192,35 @@ setup_nandsim_fit() {
 		ubimkvol /dev/ubi0 -N fit -s "$snf_vol_size"
 		snf_fit_id="$(find_ubi_vol_id fit)"
 		wait_for_path -c "/dev/ubi0_${snf_fit_id}" 10
-		dd if="$snf_src" bs=65536 2>/dev/null | ubiupdatevol "/dev/ubi0_${snf_fit_id}" -s "$snf_bytes" -
+		stream_fit_to_ubi "$snf_src" "/dev/ubi0_${snf_fit_id}" "$snf_bytes"
 	fi
 
 	if ! find_ubi_vol_id rootfs_data >/dev/null 2>&1; then
-		create_rootfs_data_vol
+		if [ "$(get_cmdline_param bifrost.nandsim_uboot_full_data || true)" = "1" ]; then
+			ubimkvol /dev/ubi0 -N rootfs_data -m
+		else
+			create_rootfs_data_vol
+		fi
 	fi
+}
+
+ubi_has_staging_reserve() {
+	uhsr_avail=""
+	uhsr_leb=""
+	if [ -r /sys/class/ubi/ubi0/avail_eraseblocks ]; then
+		IFS= read -r uhsr_avail </sys/class/ubi/ubi0/avail_eraseblocks || uhsr_avail=""
+	fi
+	if [ -r /sys/class/ubi/ubi0/eraseblock_size ]; then
+		IFS= read -r uhsr_leb </sys/class/ubi/ubi0/eraseblock_size || uhsr_leb=""
+	fi
+	case "$uhsr_avail:$uhsr_leb" in
+	":" | *[!0-9:]* | :* | *:) return 1 ;;
+	esac
+	if [ "$uhsr_avail" -le 0 ] || [ "$uhsr_leb" -le 0 ]; then
+		return 1
+	fi
+	uhsr_reserve_lebs=$(((67108864 + uhsr_leb - 1) / uhsr_leb))
+	[ "$uhsr_avail" -ge "$uhsr_reserve_lebs" ]
 }
 
 create_rootfs_data_vol() {
@@ -308,10 +379,50 @@ main() {
 		create_rootfs_data_vol
 		data_vol_id="$(find_ubi_vol_id rootfs_data)"
 	}
+	wait_for_path -c "/dev/ubi0_${data_vol_id}" 10 || {
+		printf 'overlay-ubi: /dev/ubi0_%s did not appear\n' "$data_vol_id" >&2
+		exit 1
+	}
+	settle_udev
 
 	if ! mount -t ubifs -o compr=zstd "ubi0:rootfs_data" "$overlay_dir" 2>/dev/null; then
-		mkfs.ubifs -q -x zstd -y -r "$overlay_dir" "/dev/ubi0_${data_vol_id}" || true
+		# Corrupted or non-UBIFS rootfs_data: shrink if full-disk, format with zstd, and mount.
+		if ! ubi_has_staging_reserve && command -v ubirmvol >/dev/null 2>&1; then
+			printf 'overlay-ubi: resizing full-disk rootfs_data to reserve 64 MiB for atomic upgrades\n' >&2
+			retry_ubi_cmd ubirmvol /dev/ubi0 -N rootfs_data
+			create_rootfs_data_vol
+			data_vol_id="$(find_ubi_vol_id rootfs_data)"
+			wait_for_path -c "/dev/ubi0_${data_vol_id}" 10 || {
+				printf 'overlay-ubi: /dev/ubi0_%s did not appear after resize\n' "$data_vol_id" >&2
+				exit 1
+			}
+		fi
+		retry_ubi_cmd mkfs.ubifs -q -x zstd -y -r "$overlay_dir" "/dev/ubi0_${data_vol_id}" || true
+		settle_udev
 		mount -t ubifs -o compr=zstd "ubi0:rootfs_data" "$overlay_dir"
+	fi
+
+	# Mainline Linux fs/ubifs/sb.c auto-formats empty dynamic UBI volumes on mount,
+	# so uboot-an758x's full-disk rootfs_data succeeds above and looks empty.
+	# Reclaim the 64 MiB atomic-upgrade reserve on first boot or explicit factory reset.
+	if ! ubi_has_staging_reserve &&
+		command -v ubirmvol >/dev/null 2>&1 &&
+		{ [ -f "${overlay_dir}/.factory-reset" ] || overlay_dir_is_empty "$overlay_dir"; }; then
+		printf 'overlay-ubi: resizing full-disk rootfs_data to reserve 64 MiB for atomic upgrades\n' >&2
+		umount "$overlay_dir"
+		retry_ubi_cmd ubirmvol /dev/ubi0 -N rootfs_data
+		create_rootfs_data_vol
+		data_vol_id="$(find_ubi_vol_id rootfs_data)"
+		wait_for_path -c "/dev/ubi0_${data_vol_id}" 10 || {
+			printf 'overlay-ubi: /dev/ubi0_%s did not appear after resize\n' "$data_vol_id" >&2
+			exit 1
+		}
+		settle_udev
+		if ! mount -t ubifs -o compr=zstd "ubi0:rootfs_data" "$overlay_dir" 2>/dev/null; then
+			retry_ubi_cmd mkfs.ubifs -q -x zstd -y -r "$overlay_dir" "/dev/ubi0_${data_vol_id}" || true
+			settle_udev
+			mount -t ubifs -o compr=zstd "ubi0:rootfs_data" "$overlay_dir"
+		fi
 	fi
 
 	reconcile_upper_version "$rom_dir" "$overlay_dir"

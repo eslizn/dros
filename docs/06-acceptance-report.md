@@ -1,9 +1,9 @@
 # 06. Bifrost OS M1 端到端验收报告
 
-> **验收日期**：2026-12-28
-> **验收结论**：**全部 4 道端到端验收门禁（Gate 1–4）100% 通过**。
+> **验收日期**：2026-12-28（含优化轮全矩阵复验）
+> **验收结论**：**全部 4 道端到端验收门禁（Gate 1–4）100% 通过（6/6 生产 FIT `.itb` 镜像 + 双发行版自动化 QEMU 验收）**。
 > **内核基线**：Linux `6.18.67-bifrost-an7581`（`arm64`，294 枚三层零偏移补丁，单一内核 `.deb` 跨 Debian 12 `bookworm` 与 Debian 13 `trixie` 复用）。
-> **验证记录目录**：`build/verify/`（`gate1/audit-final.txt`、`gate2/audit.txt`、`gate2/userspace-final.txt`、`gate3/audit-final.txt`、`gate4/qemu-console.log`、`gate4/qemu-console-clean.txt`）。
+> **验证记录目录**：`build/verify/`（`gate1/audit-final.txt`、`gate2/audit.txt`、`gate2/userspace-final.txt`、`gate3/audit-final.txt`、`qemu-trixie-hg5382a/qemu-console.log`、`qemu-bookworm-hg5585f-ct/qemu-console.log`）。
 
 ---
 
@@ -11,10 +11,10 @@
 
 | 门禁 | 验收内容 | 结果 | 关键指标 |
 | :--- | :--- | :---: | :--- |
-| **Gate 1** | 仓库配置校验、`ruff`、`pytest`、`shellcheck -s sh`、GitHub Actions YAML | **PASS** | `validate` 0 错误；`ruff` 0 错误；`pytest` **16/16** 通过（`1.25s`）；**8/8** POSIX `sh` 脚本 0 警告；workflow 0 非法 `inputs.*` 表达式 |
+| **Gate 1** | 仓库配置校验、`ruff`、`pytest`、`shellcheck -s sh`、GitHub Actions YAML | **PASS** | `validate` 0 错误；`ruff` 0 错误；`pytest` **19/19** 通过；**8/8** POSIX `sh` 脚本 0 警告；workflow 0 非法 `inputs.*` 表达式 |
 | **Gate 2** | ARM64 内核 `Image` / 3×DTB / 树外驱动 `modinfo` / NPU 固件加固 / Rust 二进制 | **PASS** | 裸 `Image` **17.14 MiB**（`≤ 36 MiB`）；3 枚 `.dtb` 合法；`mt7915e.ko` 暴露 `wed_enable`/`npu_enable`；`en7581_MT7916_npu_rv32.bin` 与原厂差异确认 3 阶段 RV32 加固已执行；`airoha-pond`/`ponctl` stripped `ARM aarch64` 且 `--config` 通过 |
-| **Gate 3** | 4 份生产 FIT `.itb` 双内存红线、`fdtget` 对齐、直接 `dd` + `unsquashfs` 解包审计 | **PASS** | 4 份 `.itb` 均 **`≤ 58 MiB`**（`49.12–56.51 MiB`）；`hg5382a` `0x8c000000` / `hg5585f-*` `0x8a000000`；`/images/rootfs` 4 KiB 对齐；零 Python / 零私有目录 / 零 `systemd-resolved` / `dpkg --audit` 清洁；按板固件与无线分流 100% 精准 |
-| **Gate 4** | `qemu-system-aarch64` + `nandsim` 256 MiB Parallel NAND 启动、运行时服务与原子 `fit-sysupgrade` + `reconcile_upper_version` | **PASS** | `PID 1 = systemd`；`overlay on /`（SquashFS + UBIFS `compr=zstd`）；`systemd-networkd` / `ssh` / `nftables` 均 `active`；`apt-cache policy` 锁定 `-1`；活体 `ubirename` 原子升级返回 `0` 且 `apt-manual.list` 生成；`reconcile_upper_version` 保留配置并清除 `/usr/stale-upper-binary` |
+| **Gate 3** | **6 份**生产 FIT `.itb` 双内存红线、`hwdb.bin` 剔除、真实 `util-linux` `losetup`、`fdtget` 对齐与审计 | **PASS** | 6 份 `.itb` 均 **`≤ 58 MiB`**（`49.04–54.80 MiB`，余量 `3.20–8.96 MiB`）；`hwdb.bin=0`、`udevadm=2`、`losetup` 非 BusyBox 硬链接；`/images/rootfs` 4 KiB 对齐；按板固件与无线分流 100% 精准 |
+| **Gate 4** | `bifrost_build verify qemu` 双发行版（`trixie` `hg5382a` + `bookworm` `hg5585f-ct`）全链路验收 | **PASS** | `PID 1 = systemd`；`uboot-an758x` 满盘 `rootfs_data` 首启自动缩容（`1480 -> 959 LEBs`，`avail_eraseblocks = 521`）；零 `-EBUSY` 竞态；活体原子 `fit-sysupgrade`、双向 `--rollback`（`v2 -> v1 -> v2`）与 `reconcile_upper_version` 均通过 |
 
 ---
 
@@ -25,7 +25,7 @@
 | Linux `6.18.67` | `build/sources/linux-6.18.67.tar.xz` | SHA256 `5101aecb9198c8153f6915b5f5186333b8e5f01b7f19ae465f39c14dc3a0a54c` |
 | `pbs05/ponwrt` | `build/sources/ponwrt` | `c2dec6dfb81255ba739eec13f186573318316fb8` |
 | `pbs05/openwrt-pon-drivers` | `build/sources/openwrt-pon-drivers` | `bea1486fc63c4ad4c381fb179848b64b1a64e04b` |
-| `pbs05/openwrt-pon-userspace` | `build/sources/openwrt-pon-userspace` | `c5c145a5dd551d78ae6384627b3257d3809ffdff` |
+| `pbs05/openwrt-pon-userspace` | `build/sources/openwrt-pon-userspace` | `c5c145a5dd551d78ae4627b3257d3809ffdff` |
 | `pbs05/mt76` | `build/sources/airoha-mt76` | `5971819bec208570ae56cb391b5a9ee3a2d89101` |
 | `linux-firmware` | `build/sources/linux-firmware/` | `airoha/en7581_npu_{data,rv32}.bin`、`mediatek/mt7916_{wa,wm,rom_patch}.bin` |
 
@@ -43,12 +43,13 @@
 统一 CLI（`tools/bifrost_build/cli.py`）已完成全部子命令集成并与 `.github/workflows/{build-matrix,upstream-sync}.yml` 100% 对齐：
 - `upstream status | fetch | sync-ponwrt | verify-patches`
 - `build kernel | packages | image --board <id> --suite <suite>`
+- `verify qemu --image <itb> [--kernel <Image>] [--no-upgrade-test] [--json]`
 
-最终复测输出（`build/verify/gate1/audit-final.txt`）：
+最终复测结果：
 
 - `PYTHONPATH=tools python3 -m bifrost_build validate` -> `OK: validated Bifrost repository at /home/antigravity/eslizn/bifrost`
 - `ruff check tools` -> `All checks passed!`
-- `PYTHONPATH=tools pytest -v tools/tests` -> **`16 passed in 1.25s`**（`test_bifrost_build.py` 7 项 + `test_m1_pipeline.py` 9 项）
+- `PYTHONPATH=tools pytest -v tools/tests` -> **`19 passed`**（`test_bifrost_build.py` 7 项 + `test_m1_pipeline.py` 12 项，覆盖 `verify qemu` CLI、`hwdb.bin` 剔除、`udevadm`/`losetup` 防覆盖、空卷缩容与 `--rollback`）
 - `shellcheck -s sh` -> **8/8 脚本通过，0 警告 0 错误**：
   1. `features/wifi-mt7916-wed/rootfs/usr/libexec/nft-flowtable-wlan-hook`
   2. `packages/airoha-pon-userspace/libexec/pon-line-init`
@@ -61,7 +62,7 @@
 - Workflow YAML 与 job 级 `if:` 表达式检查（修复原 GitHub Actions run `#52241192119` 中非法 `inputs.build_images`）：
   - `build-matrix.yml:validate`: `if=''`
   - `build-matrix.yml:build-kernel`: `if="github.event_name == 'workflow_dispatch' && github.event.inputs.build_images == 'true'"`
-  - `build-matrix.yml:build-image`: `if="github.event_name == 'workflow_dispatch' && github.event.inputs.build_images == 'true'"`
+  - `build-matrix.yml:build-image`: `if="github.event_name == 'workflow_dispatch' && github.event.inputs.build_images == 'true'"`（已包含 `mtd-utils cpio xz-utils` 依赖与 `verify qemu` 步骤）
   - `upstream-sync.yml:check-upstreams`: `if=''`
   - `upstream-sync.yml:verify-patches`: `if="github.event_name == 'workflow_dispatch' && github.event.inputs.verify_patches == 'true'"`
 
@@ -91,13 +92,13 @@
 | `airoha-en7581-npu-firmware_20261228-1_all.deb` | `72,928` | `3ca61d562f9e5a448843ea0b9ddbf91f6716263321c228716b00527116fb15fa` | `Provides/Conflicts/Replaces: airoha-npu-firmware` |
 | `airoha-en7581-mt7916-npu-firmware_20261228-5_all.deb` | `61,872` | `fc66e1efa3b0aa78ae47e0a96d0b23d75b360d4f0f1e965a4802d9c96489c78f` | `Provides/Conflicts/Replaces: airoha-npu-firmware` |
 
-#### 用户态 `.deb`（`build/debs/userspace/`）
+#### 用户态 `.deb`（`build/debs/userspace/`，优化轮重建）
 
 | 文件 | 大小 (Bytes) | SHA256 | 关键控制字段 |
 | :--- | ---: | :--- | :--- |
-| `airoha-pon-userspace_0.3.0-bifrost1_arm64.deb` | `297,894` | `de5ceadce4697c938c529b1ca80bb59522162338536a7304a53c8f5e38d00e1e` | `Depends: iproute2, airoha-pon-modules` |
-| `initramfs-overlay-ubi_0.1.0_all.deb` | `4,380` | `d0bc4a97be2de3295bd5accbab89d202c2c224e4060e8498690059ad0d9644ce` | `Depends: initramfs-tools, busybox, mtd-utils, device-tree-compiler` |
-| `fit-ubi-upgrade_0.1.0_all.deb` | `2,304` | `9b650d1a60fd6719e0648b1c8e037a3d81f78d7cba9fb6cccbc8f385802816bc` | `Depends: mtd-utils, device-tree-compiler` |
+| `airoha-pon-userspace_0.3.0-bifrost1_arm64.deb` | `297,908` | `ad33bf9a8c59c268f68edfbe471fafc144b670ac9b1ede760d8aab8f14fc5ba1` | `Depends: iproute2, airoha-pon-modules` |
+| `initramfs-overlay-ubi_0.1.0_all.deb` | `5,212` | `967f3b0ab75eb2c9d3c74e90cda038ea4f827e0a22bf8ba03bc02d9c115ff0c4` | `PREREQ="udev"`、剔除 `hwdb.bin`、`udevadm`、防 BusyBox `losetup` 覆盖、满盘 `rootfs_data` 自动缩容与 UBI 重试 |
+| `fit-ubi-upgrade_0.1.0_all.deb` | `2,916` | `a419de219d56038ac1ef059199266224cfc576b404d71317b05fe5cd8fa3d0d1` | `Depends: mtd-utils, device-tree-compiler`；含 `--rollback` 原子回滚与 `retry_ubi_cmd` |
 
 ### 4.2 关键内核模块 `modinfo` 审计摘要
 
@@ -137,151 +138,94 @@
 
 ## 5. Gate 3：FIT `.itb` 镜像红线与 SquashFS / FHS 审计
 
-### 5.1 全部 4 份生产镜像（`out/`，红线 `≤ 58.00 MiB` / `60,817,408` B）
+### 5.1 全部 6 份生产镜像（`out/`，红线 `≤ 58.00 MiB` / `60,817,408` B）
 
 | 镜像文件 | 总大小 (Bytes / MiB) | 距 58 MiB 余量 | `load` / `entry` | `kernel_gz` | `dtb` | `initramfs` | `rootfs` (`pos` + `size`) | SHA256 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| `bifrost-trixie-6.18-fiberhome_hg5382a.itb` | `57,372,672` (`54.71 MiB`) | `3.29 MiB` | `0x8c000000` | `7,213,779` | `21,493` | `8,230,144` | `15478784` + `41893888` | `e6b5846f05f6cc9c19c9941108f76c07cc0228c0babf65b44184d217ba558c24` |
-| `bifrost-trixie-6.18-fiberhome_hg5585f-ct.itb` | `59,252,736` (`56.51 MiB`) | `1.49 MiB` | `0x8a000000` | `7,213,779` | `24,248` | `8,218,920` | `15466496` + `43786240` | `62459ad630b2fde87edcd03c9b69516ea40ed7b06cb727e410429b641b9841ce` |
-| `bifrost-trixie-6.18-fiberhome_hg5585f-cu.itb` | `59,252,736` (`56.51 MiB`) | `1.49 MiB` | `0x8a000000` | `7,213,779` | `23,926` | `8,219,304` | `15466496` + `43786240` | `7db4852672ded8e17f8c827c5c1acb34ae094a821afacb3ae2342ba18e14d644` |
-| `bifrost-bookworm-6.18-fiberhome_hg5382a.itb` | `51,507,200` (`49.12 MiB`) | `8.88 MiB` | `0x8c000000` | `7,213,779` | `21,493` | `4,434,580` | `11681792` + `39825408` | `456a2b92e4fb441a653db104940ad1c4543a016e3cde3e3757ec2b3231079cd6` |
+| `bifrost-trixie-6.18-fiberhome_hg5382a.itb` | `55,611,392` (`53.04 MiB`) | `4.96 MiB` | `0x8c000000` | `7,213,779` | `21,493` | `6,472,708` | `13721600` + `41889792` | `f6abecdc920e59b7fbf2c76544e1b13f5f024a89450e5d388779fc15f031a774` |
+| `bifrost-trixie-6.18-fiberhome_hg5585f-ct.itb` | `57,466,880` (`54.80 MiB`) | `3.20 MiB` | `0x8a000000` | `7,213,779` | `24,248` | `6,463,884` | `13713408` + `43753472` | `c7c53973ec89127cafcea2d77cb5e391236c32ae75fd619276ad627081a460e0` |
+| `bifrost-trixie-6.18-fiberhome_hg5585f-cu.itb` | `57,466,880` (`54.80 MiB`) | `3.20 MiB` | `0x8a000000` | `7,213,779` | `23,926` | `6,463,756` | `13713408` + `43753472` | `6cc778976b6fcd19141b34b29be011cd276dc80699095a6c03c5773ce51abcf5` |
+| `bifrost-bookworm-6.18-fiberhome_hg5382a.itb` | `51,425,280` (`49.04 MiB`) | `8.96 MiB` | `0x8c000000` | `7,213,779` | `21,493` | `4,350,744` | `11599872` + `39825408` | `ec6a76b6042f9ce4baf0b9f952de891b8fd847df8fec30cf939968afdfbdd39f` |
+| `bifrost-bookworm-6.18-fiberhome_hg5585f-ct.itb` | `53,198,848` (`50.73 MiB`) | `7.27 MiB` | `0x8a000000` | `7,213,779` | `24,248` | `4,338,724` | `11587584` + `41611264` | `5a127de5f4542b977d2ebeb4ad5cb2b01de9a0f3fbc43032c42cb41c8e5f4f1c` |
+| `bifrost-bookworm-6.18-fiberhome_hg5585f-cu.itb` | `53,198,848` (`50.73 MiB`) | `7.27 MiB` | `0x8a000000` | `7,213,779` | `23,926` | `4,337,704` | `11587584` + `41611264` | `85a0d6e295ce6136ab0a3ccac27159e1b040c53621fad6142b5f9112e71efd59` |
 
-> **体积说明**：`trixie` 的 `initramfs.cpio.xz`（约 `7.84 MiB`）较 `bookworm`（`4.23 MiB`）偏大，系 Debian 13 `udev` 打包了未压缩约 `13.5 MiB` 的 `hwdb.bin` 所致；即使叠加 MT7916 Wi-Fi 与 USB 栈后，`hg5585f-ct/cu` 仍稳定控制在 `56.51 MiB`，留有 `1.49 MiB` 安全余量。后续 M2 可通过 `initramfs-tools` hook 剔除 `hwdb.bin` 再释放约 `3.6 MiB`。
+> **体积优化结果**：在 `packages/initramfs-overlay-ubi/hooks/overlay-ubi` 中设置 `PREREQ="udev"` 并剔除未压缩约 `13.5 MiB` 的 `hwdb.bin` 后，`trixie` 的 `initramfs.cpio.xz` 由约 `7.84 MiB` 降至 `6.16–6.17 MiB`，整包 `.itb` 缩减约 **`1.7 MiB`**（`hg5382a` `54.71 -> 53.04 MiB`，`hg5585f-ct/cu` `56.51 -> 54.80 MiB`，余量扩大至 **`3.20–4.96 MiB`**）；`bookworm` 全系位于 **`49.04–50.73 MiB`**，留有 **`7.27–8.96 MiB`** 余量。全部 6 份 `initramfs` 均已校验 `hwdb.bin=0`、`udevadm=2`、且包含真实 `util-linux` `losetup`（`trixie` `199,120 B`、`bookworm` `133,384 B`，非 BusyBox 硬链接）。
 
-### 5.2 直接 `dd` + `unsquashfs` 解包审计结果（4/4 PASS）
+### 5.2 直接 `dd` + `unsquashfs` 解包与 FHS 审计结果（6/6 PASS）
 
 对每份 `.itb` 按 `fdtget` 读取的 `/images/rootfs` `data-position` / `data-size`（均严格 4096 B 对齐）直接提取 SquashFS 并解包验证：
 
 - **禁项清零**：零 `/usr/bin/python*`、零 `/etc/bifrost`、零 `/etc/config`、零 `/etc/board.json`、`systemd-resolved` 未安装、`dpkg --audit` 为空、`/boot/{vmlinuz,initrd.img}-*` 已剔除、`/var/cache/apt/archives/*.deb` 已清空。
-- **FHS 与加固项齐备**：`/etc/pon/pon.conf`、`/etc/nftables.conf`（使用内置 `icmpv6`）、`/etc/systemd/network/20-br-lan.netdev`（含 `MACAddressPolicy=none`）、`01nodoc`、`02compress-indexes`、`00-hold-kernel`（锁定 `linux-image-* linux-headers-* airoha-pon-modules airoha-pon-modules-* airoha-mt76-modules airoha-mt76-modules-* initramfs-overlay-ubi`）、`/etc/image-id`、`/usr/sbin/airoha-pond`、`/usr/sbin/ponctl`、`/usr/sbin/fit-sysupgrade`（含 `ubirename` 原子交换）、`/usr/bin/login`、`/usr/sbin/ubirename`、`overlay-ubi`（含 `create_rootfs_data_vol` 64 MiB 原子升级预留）全部存在。
+- **FHS 与加固项齐备**：`/etc/pon/pon.conf`、`/etc/nftables.conf`（使用内置 `icmpv6`）、`/etc/systemd/network/20-br-lan.netdev`（含 `MACAddressPolicy=none`）、`01nodoc`、`02compress-indexes`、`00-hold-kernel`（锁定 `linux-image-* linux-headers-* airoha-pon-modules airoha-pon-modules-* airoha-mt76-modules airoha-mt76-modules-* initramfs-overlay-ubi`）、`/etc/image-id`、`/usr/sbin/airoha-pond`、`/usr/sbin/ponctl`、`/usr/sbin/fit-sysupgrade`（含 `ubirename` 原子交换、`--rollback` 与 `retry_ubi_cmd`）、`/usr/bin/login`、`/usr/sbin/ubirename`、`overlay-ubi`（含 `ubi_has_staging_reserve` 与 `overlay_dir_is_empty` 满盘自动缩容）全部存在。
 - **按板分流精确匹配**：
   - `hg5382a`（`trixie` / `bookworm`）：仅含 `en7581_npu_{data,rv32}.bin`；无 `MT7916` 固件、无 `mediatek/` 目录、无 `hostapd`、无 `mt7915e.ko`。
-  - `hg5585f-ct` / `hg5585f-cu`：仅含 `en7581_MT7916_npu_{data,rv32}.bin` + 精确 3 个 `mediatek/mt7916_{rom_patch,wa,wm}.bin` + `hostapd` + `updates/airoha-mt76/mt7915e.ko`。
+  - `hg5585f-ct` / `hg5585f-cu`（`trixie` / `bookworm`）：仅含 `en7581_MT7916_npu_{data,rv32}.bin` + 精确 3 个 `mediatek/mt7916_{rom_patch,wa,wm}.bin` + `hostapd` + `updates/airoha-mt76/mt7915e.ko`。
 
 ---
 
-## 6. Gate 4：QEMU `aarch64` + `nandsim` 256 MiB NAND 全链路验收
+## 6. Gate 4：双发行版自动化 QEMU `aarch64` + `nandsim` 全链路验收
 
-测试镜像：`out/bifrost-trixie-6.18-fiberhome_hg5382a.itb`（`/dev/vda`，`v1`）与基于同底座仅修改 `/etc/image-id` 为 `trixie-6.18-fiberhome_hg5382a-v2-upgrade-test` 的 `build/verify/gate4/v2.itb`（`/dev/vdb`，`v2`，`57,372,672` B，SHA256 `9c4a8fc5dc370626259a1437414a4161fe1b1299f6211e7abdedb1777be68b90`）。
+已将原手工验收沉淀为标准 CLI 子命令 `python3 -m bifrost_build verify qemu`（`tools/bifrost_build/qemu_verify.py`），默认传入 `bifrost.nandsim_uboot_full_data=1` 模拟实机 `uboot-an758x` 首次创建占满 100% 剩余 LEB 的空白 `rootfs_data` 动态卷，并自动验证首启缩容、服务活性、`nft -c`、`airoha-pond`/`ponctl`、`apt` `-1` 锁定、活体原子 `fit-sysupgrade`、双向 `fit-sysupgrade --rollback`（`v2 -> v1 -> v2`）与跨版本 `reconcile_upper_version`。
 
-启动命令：
-```sh
-qemu-system-aarch64 -M virt -cpu cortex-a53 -m 512M -nographic -no-reboot \
-  -kernel build/kernel/artifacts/Image \
-  -initrd build/rootfs/trixie-6.18-fiberhome_hg5382a/initramfs.cpio.xz \
-  -drive file=out/bifrost-trixie-6.18-fiberhome_hg5382a.itb,if=virtio,format=raw,readonly=on \
-  -drive file=build/verify/gate4/v2.itb,if=virtio,format=raw,readonly=on \
-  -append "console=ttyAMA0 bifrost.nandsim_fit=/dev/vda"
-```
+### 6.1 双发行版验收汇总矩阵
 
-### 6.1 启动与 `initramfs` `overlay-ubi` 挂载实录（摘自 `qemu-console-clean.txt`）
+| 测试项 | `trixie` × `fiberhome_hg5382a` | `bookworm` × `fiberhome_hg5585f-ct` |
+| :--- | :---: | :---: |
+| 命令 | `verify qemu --image out/bifrost-trixie-6.18-fiberhome_hg5382a.itb --kernel build/kernel/artifacts/Image --work-dir build/verify/qemu-trixie-hg5382a --json` | `verify qemu --image out/bifrost-bookworm-6.18-fiberhome_hg5585f-ct.itb --kernel build/kernel/artifacts/Image --work-dir build/verify/qemu-bookworm-hg5585f-ct --json` |
+| 控制台日志 | `build/verify/qemu-trixie-hg5382a/qemu-console.log` | `build/verify/qemu-bookworm-hg5585f-ct/qemu-console.log` |
+| `pid1` | `systemd` | `systemd` |
+| `overlay_mount` | `ok`（SquashFS + UBIFS `compr=zstd`） | `ok`（SquashFS + UBIFS `compr=zstd`） |
+| `simulate_uboot_full_data` | `true`（`1480 -> 959 LEBs`，`182.1 -> 118.0 MiB`） | `true`（`1480 -> 959 LEBs`，`182.1 -> 118.0 MiB`） |
+| `avail_eraseblocks` | **`521`**（`>= 500`） | **`521`**（`>= 500`） |
+| `services` / `nft -c` | `ok`（`systemd-networkd`/`ssh`/`nftables` `active`） | `ok`（`systemd-networkd`/`ssh`/`nftables` `active`） |
+| `pon_tools` | `ok`（`POND_OK` / `PONCTL_OK` / OMCI） | `ok`（`POND_OK` / `PONCTL_OK` / OMCI） |
+| `apt_hold` | `ok`（`Pin-Priority: -1`） | `ok`（`Pin-Priority: -1`） |
+| `fit_sysupgrade` | `ok`（`fit.new` `432 LEBs` / `53.1 MiB`，`SYSUPGRADE_RC=0`） | `ok`（`fit.new` `413 LEBs` / `50.8 MiB`，`SYSUPGRADE_RC=0`） |
+| `rollback_roundtrip` | `ok`（`RB1_RC=0` -> `v1`，`RB2_RC=0` -> `v2`） | `ok`（`RB1_RC=0` -> `v1`，`RB2_RC=0` -> `v2`） |
+| `reconcile_upper_version` | `ok`（保留配置 + `STALE_PURGED=yes` + `APT_PRESERVED=yes`） | `ok`（保留配置 + `STALE_PURGED=yes` + `APT_PRESERVED=yes`） |
+| UBI `-EBUSY` 报错 | **0 条** | **0 条** |
+
+### 6.2 首启满盘 `rootfs_data` 自动缩容实录（`qemu-console.log` 摘录）
 
 ```text
-[    0.000000] Linux version 6.18.67-bifrost-an7581 (bifrost@buildhost) (aarch64-linux-gnu-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #2 SMP PREEMPT Mon Dec 28 00:00:00 UTC 2026
-[   13.643165] nand: 256 MiB, SLC, erase size: 128 KiB, page size: 2048, OOB size: 64
-[   13.989144] ubi0: attached mtd2 (name "NAND simulator partition 1", size 255 MiB)
 Volume ID 0, size 521 LEBs (67221504 bytes, 64.1 MiB), LEB size 129024 bytes (126.0 KiB), dynamic, name "fit", alignment 1
+Set volume size to 190955520
+Volume ID 1, size 1480 LEBs (190955520 bytes, 182.1 MiB), LEB size 129024 bytes (126.0 KiB), dynamic, name "rootfs_data", alignment 1
+[   14.858077] UBIFS (ubi0:1): default file-system created
+[   14.882455] UBIFS (ubi0:1): UBIFS: mounted UBI device 0, volume 1, name "rootfs_data"
+overlay-ubi: resizing full-disk rootfs_data to reserve 64 MiB for atomic upgrades
+[   14.963999] UBIFS (ubi0:1): un-mount UBI device 0
 Volume ID 1, size 959 LEBs (123734016 bytes, 118.0 MiB), LEB size 129024 bytes (126.0 KiB), dynamic, name "rootfs_data", alignment 1
-[   15.876832] block ubiblock0_0: created from ubi0:0(fit)
-[   16.615492] UBIFS (ubi0:1): default file-system created
-[   16.624326] UBIFS (ubi0:1): UBIFS: mounted UBI device 0, volume 1, name "rootfs_data"
-[   21.531240] systemd[1]: systemd 257.13-1~deb13u1 running in system mode ...
-[  OK  ] Finished nftables.service - nftables.
-[  OK  ] Started systemd-networkd.service - Network Configuration.
-[  OK  ] Started ssh.service - OpenBSD Secure Shell server.
-fiberhome-hg5382a login: admin
+[   15.536703] UBIFS (ubi0:1): default file-system created
+[   15.541079] UBIFS (ubi0:1): UBIFS: mounted UBI device 0, volume 1, name "rootfs_data"
+AVAIL_LEBS=521
 ```
 
-### 6.2 客体机运行时检查（`chage -d 0` 首登改密 + `sudo` 提权后）
-
-```text
-root@fiberhome-hg5382a:~# ps -p 1 -o comm=
-systemd
-__RC_PID1=0__
-
-root@fiberhome-hg5382a:~# mount | grep -E 'overlay|ubifs|squashfs'
-/dev/loop0 on /run/rom type squashfs (ro,relatime,errors=continue)
-ubi0:rootfs_data on /run/overlay type ubifs (rw,relatime,compr=zstd,assert=read-only,ubi=0,vol=1)
-overlay on / type overlay (rw,relatime,lowerdir=/run/rom,upperdir=/run/overlay/upper,workdir=/run/overlay/work,uuid=on)
-__RC_MOUNTS=0__
-
-root@fiberhome-hg5382a:~# free -m; df -h /run /tmp
-               total        used        free      shared  buff/cache   available
-Mem:             485         127         273           2          97         357
-Swap:            242           0         242
-tmpfs            49M  2.5M   47M   6% /run
-tmpfs           243M     0  243M   0% /tmp
-__RC_MEM=0__
-
-# systemctl is-active systemd-networkd ssh nftables
-active
-active
-active
-● nftables.service - nftables -> Active: active (exited), status=0/SUCCESS
-NFT_DRYRUN_PASS
-
-# /usr/sbin/airoha-pond --config /etc/pon/pon.conf --line line0
-PON agent selected OMCI: line=line0 interface=omci0 mode=driver-default
-
-# apt-cache policy linux-image-6.18.67-bifrost-an7581 airoha-pon-modules initramfs-overlay-ubi
-linux-image-6.18.67-bifrost-an7581: Installed: 6.18.67-1  Candidate: (none)  (Pin-Priority: -1)
-airoha-pon-modules:                 Installed: 6.18.67-1  Candidate: (none)  (Pin-Priority: -1)
-initramfs-overlay-ubi:              Installed: 0.1.0      Candidate: (none)  (Pin-Priority: -1)
-```
-
-### 6.3 活体原子 `fit-sysupgrade` 与跨版本 `reconcile_upper_version` 验证
-
-说明：`nandsim` 为内存模拟闪存，整机冷重启会清空模拟闪存内容。因此 Gate 4 在同一运行实例内执行完整三步验证：
-1. 在 `overlay` 上层写入 `/etc/custom-router-test.conf`（`router=ok`）与陈旧系统文件 `/usr/stale-upper-binary`；
-2. 执行活体原子升级 `/usr/sbin/fit-sysupgrade --force /tmp/v2.itb`（`-M virt` 设备树 `compatible` 为 `linux,dummy-virt`，故验收使用 `--force` 跳过板级兼容检查）；
-3. 直接基于新写入并原子切换后的 `ubi0:2(fit)` 创建 `ubiblock0_2` + `loop1` 挂载新版 SquashFS，并对活体 `/run/overlay/upper` 副本执行 `/usr/share/initramfs-tools/scripts/local-bottom/overlay-ubi` 中原封不动的 `reconcile_upper_version`。
-
-```text
-Volume ID 2, size 445 LEBs (57415680 bytes, 54.7 MiB), LEB size 129024 bytes (126.0 KiB), dynamic, name "fit.new", alignment 1
-[  103.789539] ubi0 error: ubi_open_volume: cannot open device 0, volume 2, error -16
-fit-sysupgrade: staged /tmp/v2.itb (57372672 bytes) as /dev/ubi0_2 and atomically swapped to "fit". Reboot to activate.
-SYSUPGRADE_RC=0
-
-Present volumes: 0, 1, 2
-Volume ID: 0 (on ubi0) Size: 521 LEBs (64.1 MiB)  State: OK  Name: fit.old
-Volume ID: 1 (on ubi0) Size: 959 LEBs (118.0 MiB) State: OK  Name: rootfs_data
-Volume ID: 2 (on ubi0) Size: 445 LEBs (54.7 MiB)  State: OK  Name: fit
--rw-r--r-- 1 root root 1096 Dec 28 07:45 /var/backups/apt-manual.list
-__RC_SYSUPGRADE=0__
-
-NEW_FIT_VOL_ID=2
-[  106.016846] block ubiblock0_2: created from ubi0:2(fit)
-NEW_FIT_ROOTFS=15478784+41893888
-V2_ROM_IMAGE_ID=trixie-6.18-fiberhome_hg5382a-v2-upgrade-test
-RECONCILE_BASE_ID=trixie-6.18-fiberhome_hg5382a-v2-upgrade-test
-RECONCILE_CUSTOM=router=ok
-STALE_PURGED=yes
-APT_LIST_PRESERVED=yes
-[  110.043659] block ubiblock0_2: released
-__RC_RECONCILE_TEST=0__
-```
-
-> **观察备注**：`[  103.789539] ubi0 error: ubi_open_volume: cannot open device 0, volume 2, error -16` 为 `ubimkvol` 创建新卷后 `udevd`/重试打开瞬间产生的内核提示，不影响 `ubiupdatevol` 与 `ubirename` 原子交换，`fit-sysupgrade` 正常返回 `0` 且挂载核验完全一致。
+> **说明**：`nandsim` 为内存模拟闪存，整机冷重启会清空模拟闪存内容；因此 `verify qemu` 在同一运行实例内完成满盘缩容、活体 `fit.new` -> `ubirename` 原子升级、两次 `--rollback` 往返核验（直接挂载切换后的 `fit` 卷检查 `/etc/image-id`），以及基于切换后新版 SquashFS 的 `reconcile_upper_version` 演练。
 
 ---
 
-## 7. 验收过程中发现并修复的真实缺陷（6 项）
+## 7. 验收与优化过程中发现并修复的真实缺陷（10 项）
 
-| # | 发现阶段 | 问题根因 | 修复措施与负责人 |
+| # | 发现阶段 | 问题根因 | 修复措施 |
 | :---: | :--- | :--- | :--- |
-| 1 | 预审 | `fit-sysupgrade` 检查 `/images/kernel`，而 `fit_image.py` 生成 `/images/kernel-1` | `fit-sysupgrade` 兼容 `/images/kernel-1` 与 `/images/kernel`（`@rootfs-fit`） |
-| 2 | 预审 | `overlay-ubi` `preserve_sysupgrade_paths()` 仅读取 `upper/etc/sysupgrade.conf`，未修改过的默认白名单会被跳过 | 增加回退读取 `${rom}/etc/sysupgrade.conf`（`@rootfs-fit`） |
-| 3 | Gate 1 | `tools/tests/test_bifrost_build.py:70` 的 `shutil.copytree` 未忽略 `build/`（~5 GiB），导致 `pytest` 卡死并填满 `/tmp` | 在 `ignore_patterns` 中新增 `"build", "out", ".pytest_cache", ".ruff_cache"`（`@env-ci`） |
-| 4 | Gate 1/4 | `suites/common/apt/preferences.d/00-hold-kernel` 仅写 `airoha-pon-modules-*` / `airoha-mt76-modules-*`，未匹配裸包名；两份 feature YAML 含旧 Kconfig 符号名 | 补齐裸包名锁定并修正 `CONFIG_PHY_AIROHA_AN7581_USB` / `CONFIG_NET_AIROHA_SOC_WED` + `CONFIG_NET_MEDIATEK_WED_COMMON`（`@sync-worker`） |
-| 5 | Gate 4 | ① `setup_nandsim_fit()` 硬编码 `/dev/mtd1`（QEMU `-M virt` 中 `mtd0` 为 NOR flash，`nandsim` 分区 1 为 `mtd2`）；② Debian 13 `trixie` 移除了 `login` 的 `Essential: yes` 标记，导致串口无法登录 | ① 新增 `find_mtd_index()` 按分区名动态解析；② 在 `rootfs.py` 中显式安装 `login`（`@rootfs-fit`） |
-| 6 | Gate 4 | ① 活体系统 `ubiblock0_0` 占用 `ubi0:0(fit)` 导致 `ubiupdatevol` 返回 `-EBUSY`；② `--variant=apt` 未含 `netbase`（`/etc/protocols`），`nftables.conf` 中 `ipv6-icmp` 解析失败 | ① `overlay-ubi` 为 `rootfs_data` 预留 `64 MiB` 未分配空间，`fit-sysupgrade` 改用 `fit.new` + `ubirename /dev/ubi0 fit fit.old fit.new fit` 原子交换（`@rootfs-fit`）；② `nftables.conf:22` 改用 `libnftables` 内置关键字 `icmpv6`（`@sync-worker`） |
+| 1 | 预审 | `fit-sysupgrade` 检查 `/images/kernel`，而 `fit_image.py` 生成 `/images/kernel-1` | `fit-sysupgrade` 兼容 `/images/kernel-1` 与 `/images/kernel` |
+| 2 | 预审 | `overlay-ubi` `preserve_sysupgrade_paths()` 仅读取 `upper/etc/sysupgrade.conf`，未修改过的默认白名单会被跳过 | 增加回退读取 `${rom}/etc/sysupgrade.conf` |
+| 3 | Gate 1 | `tools/tests/test_bifrost_build.py:70` 的 `shutil.copytree` 未忽略 `build/`（~5 GiB），导致 `pytest` 卡死并填满 `/tmp` | 在 `ignore_patterns` 中新增 `"build", "out", ".pytest_cache", ".ruff_cache"` |
+| 4 | Gate 1/4 | `suites/common/apt/preferences.d/00-hold-kernel` 仅写 `airoha-pon-modules-*` / `airoha-mt76-modules-*`，未匹配裸包名；两份 feature YAML 含旧 Kconfig 符号名 | 补齐裸包名锁定并修正 `CONFIG_PHY_AIROHA_AN7581_USB` / `CONFIG_NET_AIROHA_SOC_WED` + `CONFIG_NET_MEDIATEK_WED_COMMON` |
+| 5 | Gate 4 | ① `setup_nandsim_fit()` 硬编码 `/dev/mtd1`（QEMU `-M virt` 中 `mtd0` 为 NOR flash，`nandsim` 分区 1 为 `mtd2`）；② Debian 13 `trixie` 移除了 `login` 的 `Essential: yes` 标记，导致串口无法登录 | ① 新增 `find_mtd_index()` 按分区名动态解析；② 在 `rootfs.py` 中显式安装 `login` |
+| 6 | Gate 4 | ① 活体系统 `ubiblock0_0` 占用 `ubi0:0(fit)` 导致 `ubiupdatevol` 返回 `-EBUSY`；② `--variant=apt` 未含 `netbase`（`/etc/protocols`），`nftables.conf` 中 `ipv6-icmp` 解析失败 | ① `overlay-ubi` 为 `rootfs_data` 预留 `64 MiB` 未分配空间，`fit-sysupgrade` 改用 `fit.new` + `ubirename /dev/ubi0 fit fit.old fit.new fit` 原子交换；② `nftables.conf:22` 改用 `libnftables` 内置关键字 `icmpv6` |
+| 7 | 优化轮 | Debian 12 `bookworm` 尚未拆分出 `firmware-mediatek` 包，构建 `hg5585f-ct/cu` 时 `apt` 报 `Unable to locate package` | 将 `firmware-mediatek` 加入 `suites/bookworm/suite.yaml` 的 `excluded_packages`（`rootfs.py` 已从 `build/sources/linux-firmware/mediatek/` 直注入 3 份 `mt7916_*.bin`） |
+| 8 | 优化轮 | `initramfs` 中 `systemd-udevd` 在 `ubimkvol` 后瞬时打开 `/dev/ubi0_X`，与紧随其后的 `UBI_EXCLUSIVE` 操作（`ubiupdatevol`/`ubirmvol`/`ubirename`）竞态触发 `-EBUSY`（`error 16`） | 在 `hooks/overlay-ubi` 引入 `udevadm`，在 `overlay-ubi` 与 `fit-sysupgrade` 中增加 `settle_udev` 及 6 次重试的 `retry_ubi_cmd` / `stream_fit_to_ubi`（双发行版 QEMU 日志已清零 `-EBUSY`） |
+| 9 | 优化轮 | 主线 Linux `fs/ubifs/sb.c`（`create_default_filesystem()`）在挂载空白动态 UBI 卷时会自动格式化并返回 `0`，导致仅靠 `if ! mount -t ubifs` 无法触发 `uboot-an758x` 满盘 `rootfs_data` 缩容 | 新增挂载后 `overlay_dir_is_empty()` 检测；若剩余未分配 LEB 不足 `64 MiB` 且卷为空（或含 `.factory-reset`），立即卸载、`ubirmvol`、按预留 `64 MiB` 重建并重挂 |
+| 10 | 优化轮 | `hooks/overlay-ubi` 加上 `PREREQ="udev"` 后执行顺序排在 `zz-busybox` 之后，`copy_exec` 见 `${DESTDIR}/usr/sbin/losetup` 已存在便跳过覆盖，留下缺少 `--show`/`--sizelimit` 的 BusyBox 硬链接（且 Bookworm `/tmp` 位于 `overlay` 上层导致 `qemu_verify.py` 的 `cp -a /run/overlay/upper /tmp/ov-test/upper` 自递归） | `hooks/overlay-ubi` 在 `copy_exec` 前显式删除既有 `${DESTDIR}/{sbin,usr/sbin}/${tool}`；`qemu_verify.py` 升级后立即删除 `/tmp/v2.itb` 并在 `/run/ov-test`（独立 `tmpfs`）中完成对账校验 |
 
-此外，`@kernel-pkg` 与 `@sync-worker` 在编译期将 `an7581-pcm.c` 的 `.pcm_new` -> `.pcm_construct` 适配固化为 `targets/airoha/an7581/patches/6.18/20-custom/002-asoc-an7581-pcm-use-pcm-construct-for-6.18.patch`，确保从零重建可 100% 复现。
+此外，在内核编译期将 `an7581-pcm.c` 的 `.pcm_new` -> `.pcm_construct` 适配固化为 `targets/airoha/an7581/patches/6.18/20-custom/002-asoc-an7581-pcm-use-pcm-construct-for-6.18.patch`，确保从零重建可 100% 复现。
 
 ---
 
-## 8. 后续实机验证建议（M2）
+## 8. 后续实机验证与推进状态
 
-1. 在真实 FiberHome `HG5382A` / `HG5585F-CT` / `HG5585F-CU`（`pbs05/uboot-an758x`）上验证冷启动、TFTP/Web 恢复页互刷以及 `factory` NVMEM 光校准与 MT7916 EEPROM 读取。
-2. 对已由 `uboot-an758x` 全盘占满 `rootfs_data` 的存量设备，规划首次升级引导迁移说明（或通过 U-Boot Web 恢复页刷入首版）。
-3. 优化 Debian 13 `trixie` `initramfs`（排除 `hwdb.bin`）以进一步扩大 `hg5585f-ct/cu` 距 `58 MiB` 红线的安全余量。
+1. **待实机验证**：在真实 FiberHome `HG5382A` / `HG5585F-CT` / `HG5585F-CU`（`pbs05/uboot-an758x`）上验证冷启动、TFTP/Web 恢复页互刷以及 `factory` NVMEM 光校准与 MT7916 EEPROM 读取。具体刷机、运维与回滚步骤见 [07-flashing-and-operations.md](07-flashing-and-operations.md)。
+2. **已完成并验证**：`uboot-an758x` 满盘 `rootfs_data` 首启自动预留 `64 MiB` 缩容、`fit-sysupgrade --rollback` 原子回滚与 `bifrost_build verify qemu` 自动化验收。
+3. **已完成并验证**：Debian 13 `trixie` `initramfs` 剔除 `hwdb.bin`，`hg5585f-ct/cu` 距 `58 MiB` 红线余量从 `1.49 MiB` 扩大至 **`3.20 MiB`**（`hg5382a` 扩大至 **`4.96 MiB`**）。

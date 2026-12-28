@@ -22,6 +22,7 @@ from bifrost_build.loader import (
     validate_repo,
 )
 from bifrost_build.packages_deb import build_userspace_packages
+from bifrost_build.qemu_verify import run_qemu_acceptance
 from bifrost_build.rootfs import build_board_image
 from bifrost_build.sync import (
     build_upstream_status,
@@ -247,6 +248,25 @@ def _cmd_build_image(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_verify_qemu(args: argparse.Namespace) -> int:
+    result = run_qemu_acceptance(
+        Path(args.image),
+        kernel_image=Path(args.kernel) if args.kernel else None,
+        initramfs_path=Path(args.initramfs) if args.initramfs else None,
+        test_upgrade=not args.no_upgrade_test,
+        timeout_sec=args.timeout,
+        work_dir=Path(args.work_dir) if args.work_dir else None,
+    )
+    if args.json:
+        print(json.dumps(result, indent=2, default=_json_default))
+    else:
+        print(f"OK: QEMU acceptance passed for {result['image']}")
+        for key, val in result["checks"].items():
+            print(f"  {key}: {val}")
+        print(f"  log: {result['log_path']}")
+    return 0
+
+
 def _cmd_fit_render(args: argparse.Namespace) -> int:
     repo_root = find_repo_root(Path(args.repo_root) if args.repo_root else None)
     boards = load_all_boards(repo_root)
@@ -349,6 +369,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_bi.add_argument("--no-sudo", action="store_true")
     p_bi.add_argument("--json", action="store_true")
     p_bi.set_defaults(func=_cmd_build_image)
+
+    p_ver = sub.add_parser("verify", help="Runtime and acceptance verification helpers")
+    vsub = p_ver.add_subparsers(dest="verify_cmd", required=True)
+    p_vqemu = vsub.add_parser(
+        "qemu", help="Boot a FIT .itb in qemu-system-aarch64 via nandsim and verify contracts"
+    )
+    p_vqemu.add_argument("--image", required=True)
+    p_vqemu.add_argument("--kernel", default=None)
+    p_vqemu.add_argument("--initramfs", default=None)
+    p_vqemu.add_argument("--no-upgrade-test", action="store_true")
+    p_vqemu.add_argument("--timeout", type=int, default=240)
+    p_vqemu.add_argument("--work-dir", default=None)
+    p_vqemu.add_argument("--json", action="store_true")
+    p_vqemu.set_defaults(func=_cmd_verify_qemu)
 
     p_fit = sub.add_parser("fit", help="FIT image utilities")
     fsub = p_fit.add_subparsers(dest="fit_cmd", required=True)

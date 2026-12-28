@@ -3,7 +3,7 @@
 
 set -eu
 
-PREREQ=""
+PREREQ="udev"
 prereqs() {
 	printf '%s\n' "$PREREQ"
 }
@@ -18,13 +18,18 @@ esac
 # shellcheck disable=SC1091
 . /usr/share/initramfs-tools/hook-functions
 
-for tool in ubiblock ubimkvol ubiattach ubiinfo ubidetach ubiformat ubiupdatevol fdtget losetup mkfs.ubifs; do
-	if command -v "$tool" >/dev/null 2>&1; then
-		copy_exec "$(command -v "$tool")" /sbin
+for tool in ubiblock ubimkvol ubirmvol ubiattach ubiinfo ubidetach ubiformat ubiupdatevol fdtget losetup mkfs.ubifs; do
+	if tool_path="$(command -v "$tool" 2>/dev/null)"; then
+		if [ -n "${DESTDIR:-}" ]; then
+			# zz-busybox runs before PREREQ="udev" hooks and creates stripped
+			# BusyBox hardlinks (e.g. losetup without --show/--sizelimit).
+			rm -f "${DESTDIR}/sbin/${tool}" "${DESTDIR}/usr/sbin/${tool}"
+		fi
+		copy_exec "$tool_path" /sbin
 	fi
 done
 
-for tool in dd cp rm mkdir dirname modprobe; do
+for tool in dd cp rm mkdir dirname modprobe udevadm; do
 	if command -v "$tool" >/dev/null 2>&1; then
 		copy_exec "$(command -v "$tool")"
 	fi
@@ -35,6 +40,7 @@ for mod in ubi ubifs squashfs overlay loop nandsim; do
 done
 
 if [ -n "${DESTDIR:-}" ]; then
+	rm -f "${DESTDIR}/usr/lib/udev/hwdb.bin" "${DESTDIR}/lib/udev/hwdb.bin"
 	mkdir -p "${DESTDIR}/conf/conf.d"
 	printf 'BOOT=bifrost-ubi\n' >"${DESTDIR}/conf/conf.d/overlay-ubi"
 fi

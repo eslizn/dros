@@ -468,3 +468,91 @@ def test_workflow_yaml_syntax_and_no_invalid_inputs_expressions() -> None:
             assert "github.event.inputs." in cond or "inputs." not in cond, (
                 f"{wf.name}:{job_name} uses invalid job-level inputs.* expression: {cond}"
             )
+
+
+def test_verify_qemu_cli_parsing_and_dispatch(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parser = cli.build_parser()
+    ns = parser.parse_args(
+        [
+            "verify",
+            "qemu",
+            "--image",
+            "out/test.itb",
+            "--kernel",
+            "build/Image",
+            "--no-upgrade-test",
+            "--timeout",
+            "180",
+            "--json",
+        ]
+    )
+    assert ns.command == "verify"
+    assert ns.verify_cmd == "qemu"
+    assert ns.image == "out/test.itb"
+    assert ns.kernel == "build/Image"
+    assert ns.no_upgrade_test is True
+    assert ns.timeout == 180
+    assert ns.json is True
+
+    fake_res = {
+        "image": str(tmp_path / "test.itb"),
+        "log_path": str(tmp_path / "qemu.log"),
+        "test_upgrade": False,
+        "checks": {"pid1": "systemd"},
+    }
+    with patch("bifrost_build.cli.run_qemu_acceptance", return_value=fake_res) as mock_run:
+        rc = cli.main(
+            [
+                "verify",
+                "qemu",
+                "--image",
+                str(tmp_path / "test.itb"),
+                "--no-upgrade-test",
+                "--json",
+            ]
+        )
+    assert rc == 0
+    mock_run.assert_called_once_with(
+        tmp_path / "test.itb",
+        kernel_image=None,
+        initramfs_path=None,
+        test_upgrade=False,
+        timeout_sec=240,
+        work_dir=None,
+    )
+    assert "systemd" in capsys.readouterr().out
+
+
+def test_overlay_hook_strips_hwdb_and_copies_ubirmvol() -> None:
+    hook = (REPO_ROOT / "packages/initramfs-overlay-ubi/hooks/overlay-ubi").read_text(
+        encoding="utf-8"
+    )
+    assert 'PREREQ="udev"' in hook
+    assert "ubirmvol" in hook
+    assert "udevadm" in hook
+    assert 'rm -f "${DESTDIR}/sbin/${tool}" "${DESTDIR}/usr/sbin/${tool}"' in hook
+    assert "hwdb.bin" in hook
+
+    overlay_script = (
+        REPO_ROOT / "packages/initramfs-overlay-ubi/scripts/local-bottom/overlay-ubi"
+    ).read_text(encoding="utf-8")
+    assert "ubi_has_staging_reserve()" in overlay_script
+    assert "ubirmvol /dev/ubi0 -N rootfs_data" in overlay_script
+    assert "overlay_dir_is_empty()" in overlay_script
+    assert "stream_fit_to_ubi()" in overlay_script
+    assert "retry_ubi_cmd()" in overlay_script
+    assert "bifrost.nandsim_uboot_full_data" in overlay_script
+
+
+def test_fit_sysupgrade_supports_rollback_and_udev_settle() -> None:
+    script = (REPO_ROOT / "packages/fit-ubi-upgrade/sbin/fit-sysupgrade").read_text(
+        encoding="utf-8"
+    )
+    assert "--rollback" in script
+    assert "do_rollback()" in script
+    assert "retry_ubi_cmd()" in script
+    assert "ubirename /dev/ubi0 fit fit.old fit.old fit" in script
+    assert "udevadm settle" in script
+    assert "fit-sysupgrade -n" in script

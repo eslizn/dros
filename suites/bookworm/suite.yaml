@@ -30,4 +30,7 @@ base_packages:
 excluded_packages:
   - systemd-resolved
   - perl
+  # Debian 12 Bookworm predates the split firmware-mediatek package (blobs live in huge
+  # firmware-misc-nonfree). rootfs.py stages the 3 pinned MT7916 blobs directly from linux-firmware.
+  - firmware-mediatek
 package_map: {}

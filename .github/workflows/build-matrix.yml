@@ -190,8 +190,8 @@ jobs:
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
             mmdebstrap debootstrap debian-archive-keyring squashfs-tools \
-            u-boot-tools device-tree-compiler qemu-user-static binfmt-support \
-            qemu-system-arm
+            u-boot-tools device-tree-compiler mtd-utils cpio xz-utils \
+            qemu-user-static binfmt-support qemu-system-arm
           python3 -m pip install "PyYAML>=6.0"
 
       - name: Build per-board Rootfs and FIT .itb image
@@ -204,6 +204,12 @@ jobs:
             --kernel-deb-dir build/debs/kernel \
             --userspace-deb-dir build/debs/userspace \
             --out-dir out
+
+      - name: Verify FIT image in QEMU aarch64 + nandsim (Gate 4)
+        run: |
+          PYTHONPATH=tools python3 -m bifrost_build verify qemu \
+            --image "out/bifrost-${{ matrix.suite }}-${{ matrix.kernel_stream }}-${{ matrix.board }}.itb" \
+            --kernel build/kernel/artifacts/Image
 
       - name: Upload FIT image artifact
         uses: actions/upload-artifact@v4

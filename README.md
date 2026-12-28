@@ -37,11 +37,11 @@ Bifrost OS 基于官方 Debian（`arm64`，`bookworm` / `trixie`）构建，面�
 
 ## 首期支持设备矩阵（Phase 1）
 
-| 设备 ID | 型号 | SoC / 存储 | `kernel_loadaddr` | 有线网口 | 无线 / USB | NPU 固件 | 预计 `.itb` 体积 |
+| 设备 ID | 型号 | SoC / 存储 | `kernel_loadaddr` | 有线网口 | 无线 / USB | NPU 固件 | 实测 `.itb` 体积 (`≤ 58 MiB`) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `fiberhome_hg5382a` | FiberHome HG5382A | AN7581 / 256M Parallel NAND | `0x8c000000` | `lan1` 2.5G (GPY211C) + `lan2..4` 1G | 无 | `airoha-en7581-npu-firmware` | ~40.8 MiB |
-| `fiberhome_hg5585f-ct` | FiberHome HG5585F (CT) | AN7581 / 256M Parallel NAND | `0x8a000000` | `lan1` 2.5G (GPY211C) + `lan2..4` 1G | MT7916D Wi-Fi 6 (WED) + USB 3.0 | `airoha-en7581-mt7916-npu-firmware` | ~46.6 MiB |
-| `fiberhome_hg5585f-cu` | FiberHome HG5585F (CU) | AN7581 / 256M Parallel NAND | `0x8a000000` | `lan1..4` 全千兆 (`gsw_port1..4`) | MT7916D Wi-Fi 6 (WED) + USB 3.0 | `airoha-en7581-mt7916-npu-firmware` | ~46.4 MiB |
+| `fiberhome_hg5382a` | FiberHome HG5382A | AN7581 / 256M Parallel NAND | `0x8c000000` | `lan1` 2.5G (GPY211C) + `lan2..4` 1G | 无 | `airoha-en7581-npu-firmware` | Bookworm `49.0 MiB` / Trixie `53.0 MiB` |
+| `fiberhome_hg5585f-ct` | FiberHome HG5585F (CT) | AN7581 / 256M Parallel NAND | `0x8a000000` | `lan1` 2.5G (GPY211C) + `lan2..4` 1G | MT7916D Wi-Fi 6 (WED) + USB 3.0 | `airoha-en7581-mt7916-npu-firmware` | Bookworm `50.7 MiB` / Trixie `54.8 MiB` |
+| `fiberhome_hg5585f-cu` | FiberHome HG5585F (CU) | AN7581 / 256M Parallel NAND | `0x8a000000` | `lan1..4` 全千兆 (`gsw_port1..4`) | MT7916D Wi-Fi 6 (WED) + USB 3.0 | `airoha-en7581-mt7916-npu-firmware` | Bookworm `50.7 MiB` / Trixie `54.8 MiB` |
 
 ---
 
@@ -60,7 +60,7 @@ Bifrost OS 基于官方 Debian（`arm64`，`bookworm` / `trixie`）构建，面�
 
 ---
 
-## 快速使用（宿主机校验与矩阵查看）
+## 快速使用（宿主机校验、构建与 QEMU 验收）
 
 ```bash
 # 校验仓库四层配置、依赖互斥、上游锁与内存窗口策略
@@ -77,6 +77,17 @@ PYTHONPATH=tools python3 -m bifrost_build matrix list --json
 
 # 查看上游仓库锁定状态与三层补丁队列概况
 PYTHONPATH=tools python3 -m bifrost_build upstream status
+
+# 构建内核、用户态 .deb 与指定板卡/发行版 FIT .itb 镜像
+PYTHONPATH=tools python3 -m bifrost_build build kernel --kernel-stream 6.18
+PYTHONPATH=tools python3 -m bifrost_build build packages --out-dir build/debs/userspace
+PYTHONPATH=tools python3 -m bifrost_build build image --board fiberhome_hg5382a --suite trixie --kernel-stream 6.18
+
+# 执行端到端 QEMU aarch64 + nandsim 验收（含满盘缩容、原子升级、双向回滚与上层对账）
+PYTHONPATH=tools python3 -m bifrost_build verify qemu \
+  --image out/bifrost-trixie-6.18-fiberhome_hg5382a.itb \
+  --kernel build/kernel/artifacts/Image \
+  --json
 ```
 
 运行测试与静态检查：
@@ -86,6 +97,7 @@ PYTHONPATH=tools pytest -v tools/tests
 ruff check tools
 shellcheck -s sh \
   packages/initramfs-overlay-ubi/hooks/overlay-ubi \
+  packages/initramfs-overlay-ubi/scripts/bifrost-ubi \
   packages/initramfs-overlay-ubi/scripts/local-bottom/overlay-ubi \
   packages/initramfs-overlay-ubi/sbin/apt-restore-packages \
   packages/airoha-pon-userspace/libexec/pon-line-init \
@@ -103,6 +115,8 @@ shellcheck -s sh \
 3. [二维版本矩阵与上游补丁追踪流水线](docs/03-upstream-and-patches.md)
 4. [板级扩展规范与烽火双机型移植指南](docs/04-board-porting-guide.md)
 5. [VoIP 电话口（FXS/PCM）技术路线](docs/05-voip-fxs-roadmap.md)
+6. [M1 端到端验收报告](docs/06-acceptance-report.md)
+7. [实机刷机、日常运维与故障回滚指南](docs/07-flashing-and-operations.md)
 
 ---
 
