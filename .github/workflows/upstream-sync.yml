@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: "0 3 * * 1" # Weekly Monday 03:00 UTC
   workflow_dispatch:
+    inputs:
+      verify_patches:
+        description: "Fetch locked upstreams and verify the 3-layer zero-fuzz patch queue"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,3 +46,41 @@ jobs:
             head_sha="$(gh api "repos/${repo}/commits/${branch}" --jq '.sha' || echo 'unavailable')"
             printf '%s (%s): %s\n' "$repo" "$branch" "$head_sha"
           done
+
+  verify-patches:
+    name: Fetch Locked Upstreams & Verify Zero-Fuzz Patch Queue
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.verify_patches == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML
+        run: python3 -m pip install "PyYAML>=6.0"
+
+      - name: Fetch locked upstream sources
+        run: PYTHONPATH=tools python3 -m bifrost_build upstream fetch --no-firmware
+
+      - name: Prepare baseline kernel tree and verify 3-layer patch queue
+        run: |
+          version="$(python3 -c '
+          import yaml
+          data = yaml.safe_load(open("upstreams.lock.yaml", encoding="utf-8"))
+          print(data["upstreams"]["linux-6.18"]["version"])
+          ')"
+          tarball="build/sources/linux-${version}.tar.xz"
+          rm -rf build/sources/patch-verify-tree
+          mkdir -p build/sources/patch-verify-tree
+          tar -xf "$tarball" -C build/sources/patch-verify-tree --strip-components=1
+          git -C build/sources/patch-verify-tree init -q
+          git -C build/sources/patch-verify-tree config user.name "Bifrost CI"
+          git -C build/sources/patch-verify-tree config user.email "ci@bifrost.local"
+          git -C build/sources/patch-verify-tree add -A
+          git -C build/sources/patch-verify-tree commit -q -m "baseline"
+          PYTHONPATH=tools python3 -m bifrost_build upstream verify-patches \
+            --kernel-tree build/sources/patch-verify-tree \
+            --target airoha/an7581 \
+            --kernel-stream 6.18

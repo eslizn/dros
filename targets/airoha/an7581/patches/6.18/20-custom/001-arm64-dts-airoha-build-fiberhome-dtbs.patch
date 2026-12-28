@@ -1,0 +1,16 @@
+From: Bifrost OS <bifrost@localhost>
+Subject: [PATCH] arm64: dts: airoha: build FiberHome HG5382A and HG5585F DTBs
+
+Wire an7581-fiberhome-hg5382a.dtb, an7581-fiberhome-hg5585f-ct.dtb, and
+an7581-fiberhome-hg5585f-cu.dtb into arch/arm64/boot/dts/airoha/Makefile.
+
+---
+diff --git a/arch/arm64/boot/dts/airoha/Makefile b/arch/arm64/boot/dts/airoha/Makefile
+--- a/arch/arm64/boot/dts/airoha/Makefile
++++ b/arch/arm64/boot/dts/airoha/Makefile
+@@ -1,2 +1,5 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ dtb-$(CONFIG_ARCH_AIROHA) += en7581-evb.dtb
++dtb-$(CONFIG_ARCH_AIROHA) += an7581-fiberhome-hg5382a.dtb
++dtb-$(CONFIG_ARCH_AIROHA) += an7581-fiberhome-hg5585f-ct.dtb
++dtb-$(CONFIG_ARCH_AIROHA) += an7581-fiberhome-hg5585f-cu.dtb

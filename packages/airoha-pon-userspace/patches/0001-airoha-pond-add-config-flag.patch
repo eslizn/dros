@@ -1,0 +1,43 @@
+From: Bifrost OS <maintainers@bifrost.invalid>
+Subject: [PATCH] airoha-pond: add --config flag defaulting to /etc/pon/pon.conf
+
+Allow airoha-pond to read the Debian FHS configuration file /etc/pon/pon.conf
+(or an explicit path via --config PATH) instead of hardcoded /etc/config/pon.
+
+X-Upstream-Source: pbs05/openwrt-pon-userspace
+X-Upstream-Commit: c5c145a5dd551d78ae6384627b3257d3809ffdff
+---
+ airoha-pon-daemons/src/src/agent.rs | 13 ++++++++-----
+ 1 file changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/airoha-pon-daemons/src/src/agent.rs b/airoha-pon-daemons/src/src/agent.rs
+index 1111111..2222222 100644
+--- a/airoha-pon-daemons/src/src/agent.rs
++++ b/airoha-pon-daemons/src/src/agent.rs
+@@ -91,7 +91,7 @@ fn print_help(program: &str) {
+             "Usage:\n  pondctl status --line NAME\n  pondctl datapath --line NAME\n  pondctl events --line NAME [--after SEQUENCE]"
+         );
+     } else {
+-        println!("Usage:\n  airoha-pond --line NAME");
++        println!("Usage:\n  airoha-pond [--config PATH] --line NAME");
+     }
+ }
+ 
+@@ -117,10 +117,13 @@ fn run_control(line: &str, request: &str) -> io::Result<()> {
+ 
+ fn execute_daemon(arguments: &[String]) -> io::Result<()> {
+     match arguments {
+-        [flag, line] if flag == "--line" => run_line(Path::new("/etc/config/pon"), line),
++        [flag, line] if flag == "--line" => run_line(Path::new("/etc/pon/pon.conf"), line),
++        [cflag, path, flag, line] if cflag == "--config" && flag == "--line" => {
++            run_line(Path::new(path), line)
++        }
+         _ => Err(io::Error::new(
+             io::ErrorKind::InvalidInput,
+-            "usage: airoha-pond --line NAME",
++            "usage: airoha-pond [--config PATH] --line NAME",
+         )),
+     }
+ }
+-- 
+2.43.0

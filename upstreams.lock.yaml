@@ -10,7 +10,10 @@ upstreams:
     url: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
     branch: linux-6.18.y
     tag_pattern: "v6.18.*"
-    commit: null  # Resolved and pinned on first M1 sync via `bifrost-sync`
+    version: "6.18.67"
+    sha256: "5101aecb9198c8153f6915b5f5186333b8e5f01b7f19ae465f39c14dc3a0a54c"
+    tarball_url: https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.67.tar.xz
+    commit: null  # Tracked via tarball version + sha256; tag v6.18.67
     notes: "Primary production LTS kernel stream aligned with pbs05/ponwrt patches-6.18."
 
   linux-next-lts:

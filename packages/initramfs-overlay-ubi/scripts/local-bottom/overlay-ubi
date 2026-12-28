@@ -32,11 +32,164 @@ find_ubi_vol_id() {
 	return 1
 }
 
+get_cmdline_param() {
+	gcp_key="$1"
+	[ -r /proc/cmdline ] || return 1
+	IFS= read -r gcp_line <"/proc/cmdline" || return 1
+	for gcp_tok in $gcp_line; do
+		case "$gcp_tok" in
+		"${gcp_key}="*)
+			printf '%s\n' "${gcp_tok#"${gcp_key}="}"
+			return 0
+			;;
+		esac
+	done
+	return 1
+}
+
+find_mtd_index() {
+	fmi_target="$1"
+	for fmi_path in /sys/class/mtd/mtd*; do
+		case "${fmi_path##*/}" in
+		mtd*[!0-9]*) continue ;;
+		esac
+		[ -r "${fmi_path}/name" ] || continue
+		IFS= read -r fmi_name <"${fmi_path}/name" || continue
+		if [ "$fmi_name" = "$fmi_target" ]; then
+			printf '%s\n' "${fmi_path##*/mtd}"
+			return 0
+		fi
+	done
+	return 1
+}
+
+wait_for_path() {
+	wfp_kind="$1"
+	wfp_path="$2"
+	wfp_tries="${3:-15}"
+	wfp_i=0
+	while [ "$wfp_i" -lt "$wfp_tries" ]; do
+		case "$wfp_kind" in
+		-b) [ -b "$wfp_path" ] && return 0 ;;
+		-c) [ -c "$wfp_path" ] && return 0 ;;
+		-d) [ -d "$wfp_path" ] && return 0 ;;
+		esac
+		sleep 1
+		wfp_i=$((wfp_i + 1))
+	done
+	return 1
+}
+
+setup_nandsim_fit() {
+	snf_src="$1"
+	if command -v modprobe >/dev/null 2>&1; then
+		modprobe nandsim first_id_byte=0x98 second_id_byte=0xda third_id_byte=0x90 fourth_id_byte=0x15 parts=1,2047 || true
+		modprobe ubi || true
+	fi
+
+	snf_mtd_idx=""
+	snf_i=0
+	while [ "$snf_i" -lt 15 ]; do
+		if snf_mtd_idx="$(find_mtd_index "NAND simulator partition 1")" ||
+			snf_mtd_idx="$(find_mtd_index "ubi")"; then
+			[ -c "/dev/mtd${snf_mtd_idx}" ] && break
+		fi
+		snf_mtd_idx=""
+		sleep 1
+		snf_i=$((snf_i + 1))
+	done
+	[ -n "$snf_mtd_idx" ] || {
+		printf 'overlay-ubi: nandsim partition 1 (or ubi) MTD device did not appear\n' >&2
+		return 1
+	}
+	snf_mtd_dev="/dev/mtd${snf_mtd_idx}"
+
+	wait_for_path -c /dev/ubi_ctrl 10 || {
+		printf 'overlay-ubi: /dev/ubi_ctrl did not appear\n' >&2
+		return 1
+	}
+	wait_for_path -b "$snf_src" 15 || {
+		printf 'overlay-ubi: FIT source block device %s did not appear\n' "$snf_src" >&2
+		return 1
+	}
+
+	if [ ! -d /sys/class/ubi/ubi0 ]; then
+		if ! ubiattach -m "$snf_mtd_idx" 2>/dev/null; then
+			ubiformat -q -y "$snf_mtd_dev"
+			ubiattach -m "$snf_mtd_idx"
+		fi
+	fi
+	wait_for_path -d /sys/class/ubi/ubi0 10 || {
+		printf 'overlay-ubi: ubi0 did not attach on %s\n' "$snf_mtd_dev" >&2
+		return 1
+	}
+
+	if ! find_ubi_vol_id fit >/dev/null 2>&1; then
+		snf_name="${snf_src##*/}"
+		snf_sectors=""
+		if [ -r "/sys/class/block/${snf_name}/size" ]; then
+			IFS= read -r snf_sectors <"/sys/class/block/${snf_name}/size" || snf_sectors=""
+		fi
+		[ -n "$snf_sectors" ] || {
+			printf 'overlay-ubi: cannot determine size of %s\n' "$snf_src" >&2
+			return 1
+		}
+		snf_bytes=$((snf_sectors * 512))
+		# Keep at least 64 MiB for the FIT volume (matching uboot-an758x load/verify window)
+		if [ "$snf_bytes" -gt 67108864 ]; then
+			snf_vol_size="$snf_bytes"
+		else
+			snf_vol_size="64MiB"
+		fi
+		ubimkvol /dev/ubi0 -N fit -s "$snf_vol_size"
+		snf_fit_id="$(find_ubi_vol_id fit)"
+		wait_for_path -c "/dev/ubi0_${snf_fit_id}" 10
+		dd if="$snf_src" bs=65536 2>/dev/null | ubiupdatevol "/dev/ubi0_${snf_fit_id}" -s "$snf_bytes" -
+	fi
+
+	if ! find_ubi_vol_id rootfs_data >/dev/null 2>&1; then
+		create_rootfs_data_vol
+	fi
+}
+
+create_rootfs_data_vol() {
+	crd_avail=""
+	crd_leb=""
+	if [ -r /sys/class/ubi/ubi0/avail_eraseblocks ]; then
+		IFS= read -r crd_avail </sys/class/ubi/ubi0/avail_eraseblocks || crd_avail=""
+	fi
+	if [ -r /sys/class/ubi/ubi0/eraseblock_size ]; then
+		IFS= read -r crd_leb </sys/class/ubi/ubi0/eraseblock_size || crd_leb=""
+	fi
+	case "$crd_avail:$crd_leb" in
+	":" | *[!0-9:]* | :* | *:)
+		ubimkvol /dev/ubi0 -N rootfs_data -m
+		return 0
+		;;
+	esac
+	if [ "$crd_avail" -gt 0 ] && [ "$crd_leb" -gt 0 ]; then
+		# Leave 64 MiB unallocated on ubi0 so live fit-sysupgrade can stage fit.new atomically.
+		crd_reserve_lebs=$(((67108864 + crd_leb - 1) / crd_leb))
+		crd_data_lebs=$((crd_avail - crd_reserve_lebs))
+		if [ "$crd_data_lebs" -gt 128 ]; then
+			ubimkvol /dev/ubi0 -N rootfs_data -s $((crd_data_lebs * crd_leb))
+			return 0
+		fi
+	fi
+	ubimkvol /dev/ubi0 -N rootfs_data -m
+}
+
 preserve_sysupgrade_paths() {
-	psp_old_upper="$1"
-	psp_staging="$2"
-	psp_conf="${psp_old_upper}/etc/sysupgrade.conf"
-	[ -r "$psp_conf" ] || return 0
+	psp_rom="$1"
+	psp_old_upper="$2"
+	psp_staging="$3"
+	if [ -r "${psp_old_upper}/etc/sysupgrade.conf" ]; then
+		psp_conf="${psp_old_upper}/etc/sysupgrade.conf"
+	elif [ -r "${psp_rom}/etc/sysupgrade.conf" ]; then
+		psp_conf="${psp_rom}/etc/sysupgrade.conf"
+	else
+		return 0
+	fi
 
 	while IFS= read -r psp_line || [ -n "$psp_line" ]; do
 		case "$psp_line" in
@@ -98,7 +251,7 @@ reconcile_upper_version() {
 		fi
 	done
 	rm -f "${ruv_stage}/etc/ld.so.cache" "${ruv_stage}/etc/image-id"
-	preserve_sysupgrade_paths "$ruv_upper" "$ruv_stage"
+	preserve_sysupgrade_paths "$ruv_rom" "$ruv_upper" "$ruv_stage"
 
 	rm -rf "$ruv_upper" "$ruv_work"
 	mkdir -p "$ruv_upper" "$ruv_work"
@@ -115,6 +268,17 @@ main() {
 	overlay_dir="/run/overlay"
 	fit_hdr="/run/fit.hdr"
 
+	if [ -f /run/overlay-ubi.mounted ]; then
+		return 0
+	fi
+
+	if ! find_ubi_vol_id fit >/dev/null 2>&1; then
+		nandsim_fit="$(get_cmdline_param bifrost.nandsim_fit || true)"
+		if [ -n "$nandsim_fit" ]; then
+			setup_nandsim_fit "$nandsim_fit"
+		fi
+	fi
+
 	fit_vol_id="$(find_ubi_vol_id fit)" || {
 		printf 'overlay-ubi: UBI volume "fit" not found on ubi0\n' >&2
 		exit 1
@@ -124,6 +288,10 @@ main() {
 
 	if [ ! -b "$ubiblk_dev" ]; then
 		ubiblock --create "$fit_vol_dev"
+		wait_for_path -b "$ubiblk_dev" 10 || {
+			printf 'overlay-ubi: %s did not appear\n' "$ubiblk_dev" >&2
+			exit 1
+		}
 	fi
 
 	# Extract the FIT FDT header (first 256 KiB) and parse rootfs offset/size.
@@ -137,7 +305,7 @@ main() {
 	mount -t squashfs -o ro "$loop_dev" "$rom_dir"
 
 	data_vol_id="$(find_ubi_vol_id rootfs_data)" || {
-		ubimkvol /dev/ubi0 -N rootfs_data -m
+		create_rootfs_data_vol
 		data_vol_id="$(find_ubi_vol_id rootfs_data)"
 	}
 
@@ -153,6 +321,7 @@ main() {
 		-o "lowerdir=${rom_dir},upperdir=${overlay_dir}/upper,workdir=${overlay_dir}/work" \
 		"$root_target"
 	mount --bind "$rom_dir" "${root_target}/run/initramfs/ro" 2>/dev/null || true
+	: >/run/overlay-ubi.mounted
 }
 
 main "$@"

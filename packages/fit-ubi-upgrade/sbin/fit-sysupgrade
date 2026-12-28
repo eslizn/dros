@@ -52,8 +52,10 @@ if [ "$img_size" -le 0 ] || [ "$img_size" -gt "$MAX_FIT_BYTES" ]; then
 	exit 1
 fi
 
-# Verify FIT header structure contains /images/kernel and /images/rootfs.
-fdtget "$IMAGE" /images/kernel type >/dev/null
+# Verify FIT header structure contains kernel (/images/kernel-1 or /images/kernel) and /images/rootfs.
+if ! fdtget "$IMAGE" /images/kernel-1 type >/dev/null 2>&1; then
+	fdtget "$IMAGE" /images/kernel type >/dev/null
+fi
 fdtget "$IMAGE" /images/rootfs data-position >/dev/null
 fdtget "$IMAGE" /images/rootfs data-size >/dev/null
 
@@ -73,16 +75,23 @@ if [ "$FORCE" -ne 1 ] && [ -r /proc/device-tree/compatible ]; then
 	fi
 fi
 
+find_ubi_vol_id() {
+	fuv_target="$1"
+	for fuv_dir in /sys/class/ubi/ubi0_*; do
+		[ -r "${fuv_dir}/name" ] || continue
+		IFS= read -r fuv_name <"${fuv_dir}/name" || continue
+		if [ "$fuv_name" = "$fuv_target" ]; then
+			printf '%s\n' "${fuv_dir##*/ubi0_}"
+			return 0
+		fi
+	done
+	return 1
+}
+
 # Locate UBI "fit" volume without hardcoding volume number.
+fit_vol_id="$(find_ubi_vol_id fit || true)"
 fit_vol_dev=""
-for vol_dir in /sys/class/ubi/ubi0_*; do
-	[ -r "${vol_dir}/name" ] || continue
-	IFS= read -r vol_name <"${vol_dir}/name" || continue
-	if [ "$vol_name" = "fit" ]; then
-		fit_vol_dev="/dev/ubi0_${vol_dir##*/ubi0_}"
-		break
-	fi
-done
+[ -n "$fit_vol_id" ] && fit_vol_dev="/dev/ubi0_${fit_vol_id}"
 
 [ -c "$fit_vol_dev" ] || {
 	printf 'fit-sysupgrade: UBI volume "fit" not found\n' >&2
@@ -100,7 +109,35 @@ if [ "$RESET_DATA" -eq 1 ] && [ -d /run/overlay ]; then
 	touch /run/overlay/.factory-reset
 fi
 
-ubiupdatevol "$fit_vol_dev" "$IMAGE"
-sync
-printf 'fit-sysupgrade: wrote %s (%s bytes) to %s. Reboot to activate.\n' \
-	"$IMAGE" "$img_size" "$fit_vol_dev"
+ubiblk_dev="/dev/ubiblock0_${fit_vol_id}"
+if [ -b "$ubiblk_dev" ] && command -v ubirename >/dev/null 2>&1; then
+	# Live-mounted fit volume is held open by ubiblock; stage fit.new and swap atomically.
+	if find_ubi_vol_id fit.old >/dev/null 2>&1; then
+		ubirmvol /dev/ubi0 -N fit.old || {
+			printf 'fit-sysupgrade: cannot remove busy fit.old; reboot before upgrading again\n' >&2
+			exit 1
+		}
+	fi
+	if find_ubi_vol_id fit.new >/dev/null 2>&1; then
+		ubirmvol /dev/ubi0 -N fit.new
+	fi
+	ubimkvol /dev/ubi0 -N fit.new -s "$img_size" || {
+		printf 'fit-sysupgrade: insufficient free PEBs on ubi0 to stage fit.new (%s bytes)\n' "$img_size" >&2
+		exit 1
+	}
+	new_vol_id="$(find_ubi_vol_id fit.new)"
+	new_vol_dev="/dev/ubi0_${new_vol_id}"
+	if ! ubiupdatevol "$new_vol_dev" "$IMAGE"; then
+		ubirmvol /dev/ubi0 -N fit.new >/dev/null 2>&1 || true
+		exit 1
+	fi
+	ubirename /dev/ubi0 fit fit.old fit.new fit
+	sync
+	printf 'fit-sysupgrade: staged %s (%s bytes) as %s and atomically swapped to "fit". Reboot to activate.\n' \
+		"$IMAGE" "$img_size" "$new_vol_dev"
+else
+	ubiupdatevol "$fit_vol_dev" "$IMAGE"
+	sync
+	printf 'fit-sysupgrade: wrote %s (%s bytes) to %s. Reboot to activate.\n' \
+		"$IMAGE" "$img_size" "$fit_vol_dev"
+fi

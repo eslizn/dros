@@ -1,8 +1,13 @@
-"""Upstream lock inspection and 3-layer Zero-Fuzz patch queue scanner."""
+"""Upstream fetching, lock inspection, ponwrt sync, and 3-layer Zero-Fuzz patch verification."""
 
 from __future__ import annotations
 
+import hashlib
 import re
+import shutil
+import subprocess
+import tempfile
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -11,6 +16,372 @@ from bifrost_build.loader import load_upstreams
 
 PATCH_LAYERS = ("00-mainline-backports", "10-upstream-ponwrt", "20-custom")
 UPSTREAM_COMMIT_RE = re.compile(r"^X-Upstream-Commit:\s*([0-9a-fA-F]{7,40})\s*$", re.MULTILINE)
+DIFF_HDR_RE = re.compile(r"^(?:diff --git |Index: |--- (?:a/|/dev/null))", re.MULTILINE)
+FILE_HDR_RE = re.compile(r"^(?:---|\+\+\+) (?:a/|b/)?([^\t\r\n]+)", re.MULTILINE)
+
+LINUX_FIRMWARE_BASE_URL = (
+    "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain"
+)
+LINUX_FIRMWARE_FILES = (
+    "airoha/en7581_npu_data.bin",
+    "airoha/en7581_npu_rv32.bin",
+    "mediatek/mt7916_wa.bin",
+    "mediatek/mt7916_wm.bin",
+    "mediatek/mt7916_rom_patch.bin",
+)
+
+# Exact git repositories cloned into build/sources/<name>.
+FETCH_GIT_UPSTREAMS = (
+    "ponwrt",
+    "openwrt-pon-drivers",
+    "openwrt-pon-userspace",
+    "airoha-mt76",
+)
+
+# Layer 00: exact generic prerequisite patches from pbs05/ponwrt target/linux/generic.
+# Strictly excludes 510-block-add-uImage.FIT-subimage-block-driver.patch (fitblk),
+# 490..494 UBI auto-mount hacks, 400 mtdsplit, 497 mtdconcat, 430 mtk_bmt, and
+# 600 fraglist-GRO hack.
+LAYER_00_GENERIC_PATCHES: tuple[tuple[str, str], ...] = (
+    # 01: bitfield helpers (__field_prep / field_prep / field_get)
+    (
+        "010-v6.19-bitfield-Add-less-checking-__FIELD_-GET-PREP.patch",
+        "backport-6.18/211-01-v6.19-bitfield-Add-less-checking-__FIELD_-GET-PREP.patch",
+    ),
+    (
+        "011-v6.19-bitfield-Add-non-constant-field_-prep-get-helpers.patch",
+        "backport-6.18/211-02-v6.19-bitfield-Add-non-constant-field_-prep-get-helpers.patch",
+    ),
+    # 02: nvmem u-boot-env & mac-base fixed-layout & ascii-env (used by FiberHome DTS)
+    (
+        "020-v6.19-nvmem-layouts-u-boot-env-add-optional-env-size-property.patch",
+        "backport-6.18/010-v6.19-nvmem-layouts-u-boot-env-add-optional-env-size-property.patch",
+    ),
+    (
+        "021-v7.3-nvmem-layouts-u-boot-env-check-earlier-ethaddr.patch",
+        "backport-6.18/050-v7.3-nvmem-layouts-u-boot-env-check-earlier-ethaddr.patch",
+    ),
+    (
+        "022-nvmem-core-support-mac-base-fixed-layout-cells.patch",
+        "pending-6.18/804-nvmem-core-support-mac-base-fixed-layout-cells.patch",
+    ),
+    (
+        "023-01-nvmem-u-boot-env-post-process-ignore-quotes.patch",
+        "pending-6.18/805-01-nvmem-u-boot-env-post-process-ignore-quotes.patch",
+    ),
+    (
+        "023-02-nvmem-u-boot-env-post-process-more-macaddr-names.patch",
+        "pending-6.18/805-02-nvmem-u-boot-env-post-process-more-macaddr-names.patch",
+    ),
+    (
+        "023-03-nvmem-u-boot-env-post-process-ethaddr-numbered.patch",
+        "pending-6.18/805-03-nvmem-u-boot-env-post-process-ethaddr-numbered.patch",
+    ),
+    (
+        "023-04-nvmem-u-boot-env-post-process-radioaddr-numbered.patch",
+        "pending-6.18/805-04-nvmem-u-boot-env-post-process-radioaddr-numbered.patch",
+    ),
+    (
+        "024-01-nvmem-core-generalize-mac-base-cells-handling.patch",
+        "pending-6.18/809-01-nvmem-core-generalize-mac-base-cells-handling.patch",
+    ),
+    (
+        "024-02-nvmem-layouts-add-support-for-ascii-env-driver.patch",
+        "pending-6.18/809-02-nvmem-layouts-add-support-for-ascii-env-driver.patch",
+    ),
+    (
+        "024-03-nvmem-layouts-ascii-env-handle-CRLF-while-parsing.patch",
+        "pending-6.18/809-03-nvmem-layouts-ascii-env-handle-CRLF-while-parsing.patch",
+    ),
+    # 03: MTD SPI-NAND prerequisites for airoha 130 & 488
+    (
+        "030-v6.19-mtd-spinand-esmt-add-support-for-F50L1G41LC.patch",
+        "backport-6.18/434-v6.19-mtd-spinand-esmt-add-support-for-F50L1G41LC.patch",
+    ),
+    (
+        "031-v7.3-mtd-spinand-add-support-for-HeYangTek-HYF1GQ4UDACAE.patch",
+        "backport-6.18/436-v7.3-mtd-spinand-add-support-for-HeYangTek-HYF1GQ4UDACAE.patch",
+    ),
+    (
+        "032-v7.5-mtd-spinand-foresee-add-support-for-FS35ND01G-S1Y2.patch",
+        "backport-6.18/438-v7.5-mtd-spinand-foresee-add-support-for-FS35ND01G-S1Y2.patch",
+    ),
+    (
+        "033-mtd-spinand-Add-support-for-Etron-EM73D044VCx.patch",
+        "pending-6.18/487-mtd-spinand-Add-support-for-Etron-EM73D044VCx.patch",
+    ),
+    # 04: netdev_from_priv helper (used by airoha_eth patches)
+    (
+        "040-v7.1-net-add-netdev_from_priv-helper.patch",
+        "backport-6.18/601-v7.1-net-add-netdev_from_priv-helper.patch",
+    ),
+    # 05: phylink, fwnode_pcs (CONFIG_FWNODE_PCS / linux/pcs/pcs-provider.h), MaxLinear GPY211
+    (
+        "050-v7.0-net-phylink-fix-NULL-pointer-deref-in-phylink_major_.patch",
+        "backport-6.18/702-v7.0-net-phylink-fix-NULL-pointer-deref-in-phylink_major_.patch",
+    ),
+    (
+        "051-01-v7.0-net-phylink-simplify-phylink_resolve-phylink_major_c.patch",
+        "backport-6.18/703-01-v7.0-net-phylink-simplify-phylink_resolve-phylink_major_c.patch",
+    ),
+    (
+        "051-02-v7.0-net-phylink-introduce-helpers-for-replaying-link-cal.patch",
+        "backport-6.18/703-02-v7.0-net-phylink-introduce-helpers-for-replaying-link-cal.patch",
+    ),
+    (
+        "052-v7.3-net-phylink-treat-PSGMII-as-an-inband-capable-interface.patch",
+        "backport-6.18/704-v7.3-net-phylink-treat-PSGMII-as-an-inband-capable-interface.patch",
+    ),
+    (
+        "053-v7.3-net-phylink-allow-PHYs-to-be-attached-in-802.3z-inba.patch",
+        "backport-6.18/737-01-v7.3-net-phylink-allow-PHYs-to-be-attached-in-802.3z-inba.patch",
+    ),
+    (
+        "054-net-phy-populate-host_interfaces-when-attaching-PHY.patch",
+        "pending-6.18/706-net-phy-populate-host_interfaces-when-attaching-PHY.patch",
+    ),
+    (
+        "055-01-net-phylink-keep-and-use-MAC-supported_interfaces-in.patch",
+        "pending-6.18/737-01-net-phylink-keep-and-use-MAC-supported_interfaces-in.patch",
+    ),
+    (
+        "055-02-net-phylink-introduce-internal-phylink-PCS-handling.patch",
+        "pending-6.18/737-02-net-phylink-introduce-internal-phylink-PCS-handling.patch",
+    ),
+    (
+        "055-03-net-pcs-implement-Firmware-node-support-for-PCS-driv.patch",
+        "pending-6.18/737-03-net-pcs-implement-Firmware-node-support-for-PCS-driv.patch",
+    ),
+    (
+        "055-04-net-phylink-save-phylink-instance-fwnode-on-phylink_.patch",
+        "pending-6.18/737-04-net-phylink-save-phylink-instance-fwnode-on-phylink_.patch",
+    ),
+    (
+        "055-07-net-phylink-add-.pcs_link_down-PCS-OP.patch",
+        "pending-6.18/737-07-net-phylink-add-.pcs_link_down-PCS-OP.patch",
+    ),
+    (
+        "055-08-dt-bindings-net-ethernet-controller-permit-to-define.patch",
+        "pending-6.18/737-08-dt-bindings-net-ethernet-controller-permit-to-define.patch",
+    ),
+    (
+        "056-01-v6.19-net-phy-mxl-gpy-add-support-for-MxL86211C.patch",
+        "backport-6.18/730-10-v6.19-net-phy-mxl-gpy-add-support-for-MxL86211C.patch",
+    ),
+    (
+        "056-02-v7.0-net-phy-mxl-gpy-implement-SGMII-in-band-configuratio.patch",
+        "backport-6.18/730-11-v7.0-net-phy-mxl-gpy-implement-SGMII-in-band-configuratio.patch",
+    ),
+    (
+        "056-03-v7.4-net-phy-mxl-gpy-add-2.5G-for-MXL86211C.patch",
+        "backport-6.18/801-v7.4-net-phy-mxl-gpy-add-2.5G-for-MXL86211C.patch",
+    ),
+    # 06: dev_fill_forward_path & nft_flow_offload bridge fastpath & DEV_PATH_MTK_WDMA
+    (
+        "060-01-v7.3-net-pass-net_device_path_ctx-to-dev_fill_forward_path.patch",
+        "backport-6.18/706-01-v7.3-net-pass-net_device_path_ctx-to-dev_fill_forward_path.patch",
+    ),
+    (
+        "061-01-netfilter-utils-nf_ip-6-_checksum-_partial-correct-d.patch",
+        "pending-6.18/675-01-netfilter-utils-nf_ip-6-_checksum-_partial-correct-d.patch",
+    ),
+    (
+        "061-02-netfilter-bridge-Add-conntrack-double-vlan-and-pppoe.patch",
+        "pending-6.18/675-02-netfilter-bridge-Add-conntrack-double-vlan-and-pppoe.patch",
+    ),
+    (
+        "061-03-netfilter-nft_flow_offload-Add-DEV_PATH_MTK_WDMA-to-.patch",
+        "pending-6.18/675-03-netfilter-nft_flow_offload-Add-DEV_PATH_MTK_WDMA-to-.patch",
+    ),
+    (
+        "061-04-bridge-Introduce-DEV_PATH_BR_VLAN_KEEP_HW.patch",
+        "pending-6.18/675-04-bridge-Introduce-DEV_PATH_BR_VLAN_KEEP_HW.patch",
+    ),
+    (
+        "061-05-bridge-Add-filling-forward-path-from-port-to-port.patch",
+        "pending-6.18/675-05-bridge-Add-filling-forward-path-from-port-to-port.patch",
+    ),
+    (
+        "061-06-net-core-dev-Add-dev_fill_bridge_path.patch",
+        "pending-6.18/675-06-net-core-dev-Add-dev_fill_bridge_path.patch",
+    ),
+    (
+        "061-07-netfilter-nf_flow_table_offload-Add-nf_flow_rule_bri.patch",
+        "pending-6.18/675-07-netfilter-nf_flow_table_offload-Add-nf_flow_rule_bri.patch",
+    ),
+    (
+        "061-08-netfilter-nf_flow_table_inet-Add-nf_flowtable_type-f.patch",
+        "pending-6.18/675-08-netfilter-nf_flow_table_inet-Add-nf_flowtable_type-f.patch",
+    ),
+    (
+        "061-09-netfilter-nft_flow_offload-nft_flow_offload_eval-che.patch",
+        "pending-6.18/675-09-netfilter-nft_flow_offload-nft_flow_offload_eval-che.patch",
+    ),
+    (
+        "061-10-netfilter-nft_flow_offload-Add-NFPROTO_BRIDGE-to-val.patch",
+        "pending-6.18/675-10-netfilter-nft_flow_offload-Add-NFPROTO_BRIDGE-to-val.patch",
+    ),
+    (
+        "061-11-netfilter-nft_flow_offload-Add-bridgeflow-to-nft_flo.patch",
+        "pending-6.18/675-11-netfilter-nft_flow_offload-Add-bridgeflow-to-nft_flo.patch",
+    ),
+    (
+        "061-13-netfilter-nft_flow_offload-Set-hw_ifidx-in-nft_dev_f.patch",
+        "pending-6.18/675-13-netfilter-nft_flow_offload-Set-hw_ifidx-in-nft_dev_f.patch",
+    ),
+    (
+        "061-14-net-core-dev-Remove-WARN_ON-from-dev_fill_bridge_pat.patch",
+        "pending-6.18/675-14-net-core-dev-Remove-WARN_ON-from-dev_fill_bridge_pat.patch",
+    ),
+    (
+        "062-01-netfilter-nft_flow_offload-handle-netdevice-events-f.patch",
+        "pending-6.18/700-netfilter-nft_flow_offload-handle-netdevice-events-f.patch",
+    ),
+    (
+        "062-02-netfilter-nf_tables-ignore-EOPNOTSUPP-on-flowtable-d.patch",
+        "pending-6.18/701-netfilter-nf_tables-ignore-EOPNOTSUPP-on-flowtable-d.patch",
+    ),
+    (
+        "063-01-netfilter-flowtable-carry-a-priority-into-the-offload.patch",
+        "pending-6.18/708-netfilter-flowtable-carry-a-priority-into-the-offload.patch",
+    ),
+    (
+        "063-02-netfilter-flowtable-tear-down-direct-xmit-flows-when.patch",
+        "pending-6.18/708-netfilter-flowtable-tear-down-direct-xmit-flows-when.patch",
+    ),
+    (
+        "063-03-netfilter-flowtable-advertise-the-vlan-match-in-used_keys.patch",
+        "pending-6.18/709-netfilter-flowtable-advertise-the-vlan-match-in-used_keys.patch",
+    ),
+    # 07: MTK WED & cfg80211 flow key (prereqs for 990-01 & airoha-mt76)
+    (
+        "070-v7.5-net-ethernet-mtk_wed-fix-double-free-with-mtk_wed_fr.patch",
+        "backport-6.18/738-v7.5-net-ethernet-mtk_wed-fix-double-free-with-mtk_wed_fr.patch",
+    ),
+    (
+        "071-00-net-ethernet-mtk_eth_soc-compile-out-netsys-v2-code-.patch",
+        "pending-6.18/732-00-net-ethernet-mtk_eth_soc-compile-out-netsys-v2-code-.patch",
+    ),
+    (
+        "071-01-net-ethernet-mtk_eth_soc-work-around-issue-with-send.patch",
+        "pending-6.18/732-01-net-ethernet-mtk_eth_soc-work-around-issue-with-send.patch",
+    ),
+    (
+        "071-03-net-ethernet-mtk_eth_soc-optimize-dma-ring-address-i.patch",
+        "pending-6.18/732-03-net-ethernet-mtk_eth_soc-optimize-dma-ring-address-i.patch",
+    ),
+    (
+        "071-04-net-ethernet-mtk_eth_soc-shrink-struct-mtk_tx_buf.patch",
+        "pending-6.18/732-04-net-ethernet-mtk_eth_soc-shrink-struct-mtk_tx_buf.patch",
+    ),
+    (
+        "071-05-net-ethernet-mtk_eth_soc-add-support-for-sending-fra.patch",
+        "pending-6.18/732-05-net-ethernet-mtk_eth_soc-add-support-for-sending-fra.patch",
+    ),
+    (
+        "072-net-ethernet-mediatek-enlarge-DMA-reserve-buffer.patch",
+        "pending-6.18/734-net-ethernet-mediatek-enlarge-DMA-reserve-buffer.patch",
+    ),
+    (
+        "073-03-net-ethernet-mtk_eth_soc-improve-keeping-track-of-of.patch",
+        "pending-6.18/736-03-net-ethernet-mtk_eth_soc-improve-keeping-track-of-of.patch",
+    ),
+    (
+        "073-04-net-ethernet-mediatek-fix-ppe-flow-accounting-for-L2.patch",
+        "pending-6.18/736-04-net-ethernet-mediatek-fix-ppe-flow-accounting-for-L2.patch",
+    ),
+    (
+        "073-05-net-ethernet-mtk_eth_soc-zero-initialize-PPE-flow-ta.patch",
+        "pending-6.18/736-05-net-ethernet-mtk_eth_soc-zero-initialize-PPE-flow-ta.patch",
+    ),
+    (
+        "074-09-net-ethernet-mtk_eth_soc-improve-probe-deferal.patch",
+        "pending-6.18/737-09-net-ethernet-mtk_eth_soc-improve-probe-deferal.patch",
+    ),
+    (
+        "074-10-net-ethernet-mtk_eth_soc-add-paths-and-SerDes-modes-.patch",
+        "pending-6.18/737-10-net-ethernet-mtk_eth_soc-add-paths-and-SerDes-modes-.patch",
+    ),
+    (
+        "075-net-ethernet-mtk_wed-bypass-the-RROQM-when-hw_rro-is.patch",
+        "pending-6.18/794-net-ethernet-mtk_wed-bypass-the-RROQM-when-hw_rro-is.patch",
+    ),
+    (
+        "076-01-net-ethernet-mtk_ppe_offload-use-rhashtable_lookup_f.patch",
+        "pending-6.18/795-01-net-ethernet-mtk_ppe_offload-use-rhashtable_lookup_f.patch",
+    ),
+    (
+        "076-02-net-ethernet-mtk_ppe-set-tport_idx-on-netsys_v3-for-.patch",
+        "pending-6.18/795-02-net-ethernet-mtk_ppe-set-tport_idx-on-netsys_v3-for-.patch",
+    ),
+    (
+        "076-03-net-ethernet-mtk_ppe_offload-set-output-device-befor.patch",
+        "pending-6.18/795-03-net-ethernet-mtk_ppe_offload-set-output-device-befor.patch",
+    ),
+    (
+        "076-04-net-ethernet-mtk_eth_soc-per-SoC-QDMA-TX-queue-count.patch",
+        "pending-6.18/795-04-net-ethernet-mtk_eth_soc-per-SoC-QDMA-TX-queue-count.patch",
+    ),
+    (
+        "076-05-net-ethernet-mtk_eth_soc-add-per-conduit-DSA-user-po.patch",
+        "pending-6.18/795-05-net-ethernet-mtk_eth_soc-add-per-conduit-DSA-user-po.patch",
+    ),
+    (
+        "076-06-net-ethernet-mtk_eth_soc-use-DSA-queue-map-in-TX-pat.patch",
+        "pending-6.18/795-06-net-ethernet-mtk_eth_soc-use-DSA-queue-map-in-TX-pat.patch",
+    ),
+    (
+        "076-07-net-ethernet-mtk_ppe_offload-use-DSA-queue-map-in-fl.patch",
+        "pending-6.18/795-07-net-ethernet-mtk_ppe_offload-use-DSA-queue-map-in-fl.patch",
+    ),
+    (
+        "076-09-net-ethernet-mtk_ppe-offload-flows-to-MxL862xx-switc.patch",
+        "pending-6.18/795-09-net-ethernet-mtk_ppe-offload-flows-to-MxL862xx-switc.patch",
+    ),
+    (
+        "077-00-wifi-cfg80211-add-the-flow-key-and-flow-description-.patch",
+        "pending-6.18/797-00-wifi-cfg80211-add-the-flow-key-and-flow-description-.patch",
+    ),
+    (
+        "077-01-net-ethernet-mtk_eth_soc-query-the-wireless-driver-f.patch",
+        "pending-6.18/797-01-net-ethernet-mtk_eth_soc-query-the-wireless-driver-f.patch",
+    ),
+    (
+        "077-02-net-ethernet-mtk_eth_soc-report-the-last-use-of-offl.patch",
+        "pending-6.18/797-02-net-ethernet-mtk_eth_soc-report-the-last-use-of-offl.patch",
+    ),
+    (
+        "078-01-net-ethernet-mtk_wed-attach-a-PCIe-device-of-domain-.patch",
+        "pending-6.18/799-net-ethernet-mtk_wed-attach-a-PCIe-device-of-domain-.patch",
+    ),
+    (
+        "078-02-net-ethernet-mtk_wed-free-the-rx-buffers-when-the-wo.patch",
+        "pending-6.18/799-02-net-ethernet-mtk_wed-free-the-rx-buffers-when-the-wo.patch",
+    ),
+    (
+        "078-03-net-ethernet-mtk_wed-handle-a-failed-init_rx_buf.patch",
+        "pending-6.18/799-03-net-ethernet-mtk_wed-handle-a-failed-init_rx_buf.patch",
+    ),
+    # 08: PHY Makefile prereq for airoha 263-02
+    (
+        "080-v7.0-phy-enter-drivers-phy-Makefile-even-without-CONFIG_G.patch",
+        "backport-6.18/785-v7.0-11-phy-enter-drivers-phy-Makefile-even-without-CONFIG_G.patch",
+    ),
+)
+
+# Excluded from ponwrt target/linux/airoha/patches-6.18:
+# - 743, 762: Realtek RTL8261/RTL8221B PHY patches (require 31 unrelated Realtek generic patches).
+# - 900, 901: OpenWrt-only mtk_bmt hack (hack-6.18/430-mtk-bmt-support.patch); FiberHome has no BMT.
+# - 980: Reverts OpenWrt's hack-6.18/600-net-enable-fraglist-GRO-by-default.patch (not applied).
+SKIP_PONWRT_AIROHA_PATCHES: frozenset[str] = frozenset(
+    {
+        "743-net-phy-realtek-add-RTL8261-USXGMII-inband-control.patch",
+        "762-net-phy-realtek-rtl8221b-led-init.patch",
+        "900-airoha-bmt-support.patch",
+        "901-snand-mtk-bmt-support.patch",
+        "980-revert-fraglist-gro-by-default.patch",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -19,6 +390,511 @@ class PatchLayerStatus:
     patch_count: int
     provenance_count: int
     patches: list[str]
+
+
+def _run(
+    cmd: list[str],
+    *,
+    check: bool = True,
+    input_text: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, check=check, text=True, capture_output=True, input=input_text)
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _download_file(url: str, dest: Path, expected_sha256: str | None = None) -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.is_file():
+        if expected_sha256 is None or _sha256_file(dest) == expected_sha256:
+            return dest
+        dest.unlink()
+    tmp_path = dest.with_suffix(dest.suffix + ".part")
+    with urllib.request.urlopen(url, timeout=120) as resp, tmp_path.open("wb") as fh:
+        shutil.copyfileobj(resp, fh)
+    if expected_sha256 is not None:
+        actual = _sha256_file(tmp_path)
+        if actual != expected_sha256:
+            tmp_path.unlink(missing_ok=True)
+            raise ValueError(f"SHA256 mismatch for {url}: expected {expected_sha256}, got {actual}")
+    tmp_path.replace(dest)
+    return dest
+
+
+def _clone_pinned_git(name: str, url: str, commit: str, dest: Path) -> Path:
+    if (dest / ".git").is_dir():
+        head = _run(["git", "-C", str(dest), "rev-parse", "HEAD"], check=False).stdout.strip()
+        if head == commit:
+            return dest
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    _run(["git", "-C", str(dest), "init", "-q"])
+    _run(["git", "-C", str(dest), "remote", "add", "origin", url])
+    shallow = _run(["git", "-C", str(dest), "fetch", "--depth", "1", "origin", commit], check=False)
+    if shallow.returncode != 0:
+        shutil.rmtree(dest)
+        _run(["git", "clone", url, str(dest)])
+    _run(["git", "-C", str(dest), "checkout", "-q", "--detach", commit])
+    actual = _run(["git", "-C", str(dest), "rev-parse", "HEAD"]).stdout.strip()
+    if actual != commit:
+        raise ValueError(f"{name} checked out {actual}, expected {commit}")
+    return dest
+
+
+def fetch_upstreams(
+    repo_root: Path,
+    *,
+    cache_dir: Path | None = None,
+    include_firmware: bool = True,
+) -> dict[str, Path]:
+    """Download and cache all locked upstream tarballs, pinned git repos, and firmware blobs."""
+    lock = load_upstreams(repo_root)
+    upstreams = lock.get("upstreams", {})
+    sources_dir = cache_dir if cache_dir is not None else (repo_root / "build" / "sources")
+    sources_dir.mkdir(parents=True, exist_ok=True)
+    fetched: dict[str, Path] = {}
+
+    kernel_info = upstreams.get("linux-6.18", {})
+    version = kernel_info.get("version")
+    tarball_url = kernel_info.get("tarball_url")
+    sha256 = kernel_info.get("sha256")
+    if version and tarball_url:
+        tarball = sources_dir / f"linux-{version}.tar.xz"
+        expected_sha = str(sha256) if sha256 else None
+        fetched["linux-6.18"] = _download_file(str(tarball_url), tarball, expected_sha)
+
+    for name in FETCH_GIT_UPSTREAMS:
+        info = upstreams.get(name)
+        if not info or not info.get("enabled", True):
+            continue
+        commit = info.get("commit")
+        url = info.get("url")
+        if not commit or not url:
+            raise ValueError(
+                f"Upstream {name!r} missing url or pinned commit in upstreams.lock.yaml"
+            )
+        fetched[name] = _clone_pinned_git(name, str(url), str(commit), sources_dir / name)
+
+    if include_firmware:
+        fw_dir = sources_dir / "linux-firmware"
+        for rel in LINUX_FIRMWARE_FILES:
+            _download_file(f"{LINUX_FIRMWARE_BASE_URL}/{rel}", fw_dir / rel)
+        fetched["linux-firmware"] = fw_dir
+
+    return fetched
+
+
+def _extract_header(raw_patch: str, commit: str, upstream_path: str) -> str:
+    hdr_lines: list[str] = []
+    for line in raw_patch.splitlines():
+        if line.startswith(("diff --git ", "Index: ", "--- a/", "--- /dev/null")):
+            break
+        if line.strip() == "---":
+            break
+        hdr_lines.append(line)
+    hdr_lines = [
+        ln
+        for ln in hdr_lines
+        if not ln.startswith(("X-Upstream-Source:", "X-Upstream-Commit:", "X-Upstream-Path:"))
+    ]
+    prov = [
+        "X-Upstream-Source: pbs05/ponwrt",
+        f"X-Upstream-Commit: {commit}",
+        f"X-Upstream-Path: {upstream_path}",
+    ]
+    if not hdr_lines:
+        return "\n".join(prov) + "\n\n---\n"
+    insert_at = len(hdr_lines)
+    for idx, ln in enumerate(hdr_lines):
+        if ln == "":
+            insert_at = idx
+            break
+    merged = hdr_lines[:insert_at] + prov + hdr_lines[insert_at:]
+    return "\n".join(merged).rstrip("\n") + "\n\n---\n"
+
+
+def _touched_paths(raw_patch: str) -> list[str]:
+    paths: list[str] = []
+    seen: set[str] = set()
+    for match in FILE_HDR_RE.finditer(raw_patch):
+        rel = match.group(1).strip()
+        if rel == "/dev/null":
+            continue
+        if rel.startswith(("a/", "b/")):
+            rel = rel[2:]
+        if rel not in seen:
+            seen.add(rel)
+            paths.append(rel)
+    return paths
+
+
+def _diff_snapshots(tree: Path, snapshots: dict[str, bytes | None]) -> str:
+    chunks: list[str] = []
+    for rel in sorted(snapshots):
+        old_bytes = snapshots[rel]
+        target = tree / rel
+        new_bytes = target.read_bytes() if target.is_file() else None
+        if old_bytes == new_bytes:
+            continue
+        with tempfile.TemporaryDirectory() as td:
+            old_file = Path(td) / "old"
+            new_file = Path(td) / "new"
+            if old_bytes is not None:
+                old_file.write_bytes(old_bytes)
+            if new_bytes is not None:
+                new_file.write_bytes(new_bytes)
+            a_arg = str(old_file) if old_bytes is not None else "/dev/null"
+            b_arg = str(new_file) if new_bytes is not None else "/dev/null"
+            res = _run(
+                ["git", "diff", "--no-index", "--no-color", "-U3", a_arg, b_arg],
+                check=False,
+            )
+            if res.returncode not in (0, 1):
+                raise RuntimeError(f"git diff --no-index failed for {rel}: {res.stderr.strip()}")
+            if not res.stdout.strip():
+                continue
+            fixed: list[str] = []
+            for ln in res.stdout.splitlines():
+                if ln.startswith("diff --git "):
+                    fixed.append(f"diff --git a/{rel} b/{rel}")
+                elif ln.startswith("--- "):
+                    fixed.append("--- /dev/null" if old_bytes is None else f"--- a/{rel}")
+                elif ln.startswith("+++ "):
+                    fixed.append("+++ /dev/null" if new_bytes is None else f"+++ b/{rel}")
+                elif ln.startswith("index "):
+                    continue
+                else:
+                    fixed.append(ln)
+            chunks.append("\n".join(fixed) + "\n")
+    return "".join(chunks)
+
+
+def _apply_and_refresh(
+    tree: Path,
+    src_path: Path,
+    dst_path: Path,
+    commit: str,
+    upstream_rel: str,
+) -> str:
+    raw = src_path.read_text(encoding="utf-8", errors="replace")
+    header = _extract_header(raw, commit, upstream_rel)
+    paths = _touched_paths(raw)
+    snapshots = {
+        rel: (tree / rel).read_bytes() if (tree / rel).is_file() else None for rel in paths
+    }
+
+    pcheck = _run(
+        ["patch", "-d", str(tree), "-p1", "--dry-run", "--fuzz=0", "--batch", "--forward"],
+        check=False,
+        input_text=raw,
+    )
+    gcheck = _run(
+        ["git", "-C", str(tree), "apply", "--check", "--whitespace=nowarn", str(src_path)],
+        check=False,
+    )
+    combined = f"{pcheck.stdout}\n{pcheck.stderr}"
+    needs_refresh = (
+        gcheck.returncode != 0
+        or pcheck.returncode != 0
+        or "offset" in combined
+        or "fuzz" in combined
+    )
+    if not needs_refresh:
+        _run(["git", "-C", str(tree), "apply", "--whitespace=nowarn", str(src_path)])
+        match = DIFF_HDR_RE.search(raw)
+        body = raw[match.start() :] if match else raw
+        dst_path.write_text(header + body.lstrip("\n"), encoding="utf-8")
+        return "exact"
+
+    gapply = _run(
+        ["git", "-C", str(tree), "apply", "--whitespace=nowarn", str(src_path)],
+        check=False,
+    )
+    mode = "refreshed_offset"
+    if gapply.returncode != 0:
+        papply = _run(
+            ["patch", "-d", str(tree), "-p1", "--fuzz=2", "--batch", "--forward"],
+            check=False,
+            input_text=raw,
+        )
+        if papply.returncode != 0:
+            for rel, old_bytes in snapshots.items():
+                fp = tree / rel
+                if old_bytes is None:
+                    fp.unlink(missing_ok=True)
+                else:
+                    fp.parent.mkdir(parents=True, exist_ok=True)
+                    fp.write_bytes(old_bytes)
+                (tree / f"{rel}.orig").unlink(missing_ok=True)
+                (tree / f"{rel}.rej").unlink(missing_ok=True)
+            raise RuntimeError(
+                f"Failed to apply {upstream_rel}: {gapply.stderr.strip()} | {papply.stdout.strip()}"
+            )
+        mode = "refreshed_fuzz"
+        for rel in paths:
+            (tree / f"{rel}.orig").unlink(missing_ok=True)
+            rej = tree / f"{rel}.rej"
+            if rej.exists():
+                rej.unlink(missing_ok=True)
+                raise RuntimeError(f"Patch reject generated for {upstream_rel}: {rel}")
+
+    diff_body = _diff_snapshots(tree, snapshots)
+    if not diff_body.strip():
+        return "empty"
+    dst_path.write_text(header + diff_body, encoding="utf-8")
+    return mode
+
+
+def sync_ponwrt_patches_and_dts(
+    repo_root: Path,
+    *,
+    ponwrt_dir: Path | None = None,
+    kernel_stream: str = "6.18",
+    verify_tree: Path | None = None,
+) -> dict[str, Any]:
+    """Sync AN7581 DTS files and build the 3-layer Zero-Fuzz patch queue from pbs05/ponwrt."""
+    lock = load_upstreams(repo_root)
+    ponwrt_commit = str(lock["upstreams"]["ponwrt"]["commit"])
+    src_root = ponwrt_dir if ponwrt_dir is not None else (repo_root / "build/sources/ponwrt")
+    dts_src = src_root / "target/linux/airoha/dts"
+    dts_dst = repo_root / "targets/airoha/an7581/dts"
+    dts_dst.mkdir(parents=True, exist_ok=True)
+
+    synced_dts: list[str] = []
+    for pattern in ("an7581*.dts", "an7581*.dtsi", "an758x*.dtsi"):
+        for src in sorted(dts_src.glob(pattern)):
+            shutil.copy2(src, dts_dst / src.name)
+            synced_dts.append(src.name)
+
+    patch_out = repo_root / "targets/airoha/an7581/patches" / kernel_stream
+    gen_dir = src_root / "target/linux/generic"
+    airoha_dir = src_root / f"target/linux/airoha/patches-{kernel_stream}"
+
+    if verify_tree is None:
+        return {
+            "ponwrt_commit": ponwrt_commit,
+            "dts_count": len(synced_dts),
+            "dts_files": synced_dts,
+            "patches_synced": False,
+        }
+
+    for layer in PATCH_LAYERS:
+        ldir = patch_out / layer
+        ldir.mkdir(parents=True, exist_ok=True)
+        for existing in ldir.glob("*.patch"):
+            existing.unlink()
+
+    stats: dict[str, int] = {}
+    with tempfile.TemporaryDirectory() as td:
+        wt_path = Path(td) / "wt"
+        base_ref = (
+            _run(["git", "-C", str(verify_tree), "rev-list", "--max-parents=0", "HEAD"])
+            .stdout.strip()
+            .splitlines()[0]
+        )
+        _run(["git", "-C", str(verify_tree), "worktree", "add", "--detach", str(wt_path), base_ref])
+        try:
+            for out_name, rel in LAYER_00_GENERIC_PATCHES:
+                res = _apply_and_refresh(
+                    wt_path,
+                    gen_dir / rel,
+                    patch_out / "00-mainline-backports" / out_name,
+                    ponwrt_commit,
+                    f"target/linux/generic/{rel}",
+                )
+                stats[res] = stats.get(res, 0) + 1
+
+            for src in sorted(airoha_dir.glob("*.patch")):
+                if src.name in SKIP_PONWRT_AIROHA_PATCHES:
+                    continue
+                res = _apply_and_refresh(
+                    wt_path,
+                    src,
+                    patch_out / "10-upstream-ponwrt" / src.name,
+                    ponwrt_commit,
+                    f"target/linux/airoha/patches-{kernel_stream}/{src.name}",
+                )
+                stats[res] = stats.get(res, 0) + 1
+
+            dts_rel = "arch/arm64/boot/dts/airoha/Makefile"
+            dts_mk = wt_path / dts_rel
+            old_bytes = dts_mk.read_bytes()
+            dts_mk.write_text(
+                "# SPDX-License-Identifier: GPL-2.0-only\n"
+                "dtb-$(CONFIG_ARCH_AIROHA) += en7581-evb.dtb\n"
+                "dtb-$(CONFIG_ARCH_AIROHA) += an7581-fiberhome-hg5382a.dtb\n"
+                "dtb-$(CONFIG_ARCH_AIROHA) += an7581-fiberhome-hg5585f-ct.dtb\n"
+                "dtb-$(CONFIG_ARCH_AIROHA) += an7581-fiberhome-hg5585f-cu.dtb\n",
+                encoding="utf-8",
+            )
+            diff_body = _diff_snapshots(wt_path, {dts_rel: old_bytes})
+            custom_hdr = (
+                "From: Bifrost OS <bifrost@localhost>\n"
+                "Subject: [PATCH] arm64: dts: airoha: build FiberHome HG5382A and HG5585F DTBs\n"
+                "\n"
+                "Wire an7581-fiberhome-hg5382a.dtb, an7581-fiberhome-hg5585f-ct.dtb, and\n"
+                "an7581-fiberhome-hg5585f-cu.dtb into arch/arm64/boot/dts/airoha/Makefile.\n"
+                "\n---\n"
+            )
+            custom_patch = (
+                patch_out / "20-custom" / "001-arm64-dts-airoha-build-fiberhome-dtbs.patch"
+            )
+            custom_patch.write_text(custom_hdr + diff_body, encoding="utf-8")
+
+            pcm_rel = "sound/soc/airoha/an7581-pcm.c"
+            pcm_path = wt_path / pcm_rel
+            if pcm_path.is_file():
+                pcm_old = pcm_path.read_bytes()
+                pcm_text = pcm_old.decode("utf-8", errors="replace")
+                if "\t.pcm_new = an7581_pcm_new,\n" in pcm_text:
+                    pcm_new = pcm_text.replace(
+                        "\t.pcm_new = an7581_pcm_new,\n",
+                        "\t.pcm_construct = an7581_pcm_new,\n",
+                        1,
+                    )
+                    pcm_path.write_text(pcm_new, encoding="utf-8")
+                    pcm_diff = _diff_snapshots(wt_path, {pcm_rel: pcm_old})
+                    pcm_hdr = (
+                        "From: Bifrost OS <bifrost@localhost>\n"
+                        "Subject: [PATCH] ASoC: airoha: use .pcm_construct for Linux 6.18 "
+                        "compatibility\n"
+                        "\n"
+                        "Upstream patch 252-v7.5-ASoC-airoha-Add-support-for-AN7581-PCM-"
+                        "driver.patch\n"
+                        "targets Linux 7.5 where snd_soc_component_driver renamed "
+                        ".pcm_construct to\n"
+                        ".pcm_new. Use .pcm_construct when building against Linux 6.18.67.\n"
+                        "\n---\n"
+                    )
+                    pcm_patch = (
+                        patch_out
+                        / "20-custom"
+                        / "002-asoc-an7581-pcm-use-pcm-construct-for-6.18.patch"
+                    )
+                    pcm_patch.write_text(pcm_hdr + pcm_diff, encoding="utf-8")
+        finally:
+            _run(
+                ["git", "-C", str(verify_tree), "worktree", "remove", "--force", str(wt_path)],
+                check=False,
+            )
+
+    return {
+        "ponwrt_commit": ponwrt_commit,
+        "dts_count": len(synced_dts),
+        "dts_files": synced_dts,
+        "patches_synced": True,
+        "stats": stats,
+        "layers": [
+            {
+                "layer": s.layer,
+                "patch_count": s.patch_count,
+                "provenance_count": s.provenance_count,
+            }
+            for s in scan_patch_queue(patch_out)
+        ],
+    }
+
+
+def verify_patch_queue_clean(
+    kernel_tree: Path,
+    target_patch_dir: Path,
+    *,
+    base_ref: str | None = None,
+) -> list[dict[str, str]]:
+    """Verify every patch in 00 -> 10 -> 20 applies cleanly with zero fuzz and zero offset."""
+    if not (kernel_tree / ".git").is_dir():
+        raise ValueError(f"Expected a git-initialized kernel tree at {kernel_tree}")
+
+    resolved_ref = base_ref
+    if resolved_ref is None:
+        resolved_ref = (
+            _run(["git", "-C", str(kernel_tree), "rev-list", "--max-parents=0", "HEAD"])
+            .stdout.strip()
+            .splitlines()[0]
+        )
+
+    results: list[dict[str, str]] = []
+    with tempfile.TemporaryDirectory() as td:
+        wt_path = Path(td) / "wt"
+        _run(
+            [
+                "git",
+                "-C",
+                str(kernel_tree),
+                "worktree",
+                "add",
+                "--detach",
+                str(wt_path),
+                resolved_ref,
+            ]
+        )
+        try:
+            for layer in PATCH_LAYERS:
+                layer_dir = target_patch_dir / layer
+                if not layer_dir.is_dir():
+                    continue
+                for patch_path in sorted(layer_dir.glob("*.patch")):
+                    raw = patch_path.read_text(encoding="utf-8", errors="replace")
+                    gcheck = _run(
+                        [
+                            "git",
+                            "-C",
+                            str(wt_path),
+                            "apply",
+                            "--check",
+                            "--whitespace=nowarn",
+                            str(patch_path),
+                        ],
+                        check=False,
+                    )
+                    if gcheck.returncode != 0:
+                        raise RuntimeError(
+                            f"git apply --check failed for {layer}/{patch_path.name}: "
+                            f"{gcheck.stderr.strip()}"
+                        )
+                    pcheck = _run(
+                        [
+                            "patch",
+                            "-d",
+                            str(wt_path),
+                            "-p1",
+                            "--dry-run",
+                            "--fuzz=0",
+                            "--batch",
+                            "--forward",
+                        ],
+                        check=False,
+                        input_text=raw,
+                    )
+                    combined = f"{pcheck.stdout}\n{pcheck.stderr}"
+                    if pcheck.returncode != 0 or "offset" in combined or "fuzz" in combined:
+                        raise RuntimeError(
+                            f"Zero-fuzz/zero-offset check failed for {layer}/{patch_path.name}: "
+                            f"{combined.strip()}"
+                        )
+                    _run(
+                        [
+                            "git",
+                            "-C",
+                            str(wt_path),
+                            "apply",
+                            "--whitespace=nowarn",
+                            str(patch_path),
+                        ]
+                    )
+                    results.append({"layer": layer, "patch": patch_path.name, "status": "ok"})
+        finally:
+            _run(
+                ["git", "-C", str(kernel_tree), "worktree", "remove", "--force", str(wt_path)],
+                check=False,
+            )
+    return results
 
 
 def parse_upstream_commit(patch_path: Path) -> str | None:

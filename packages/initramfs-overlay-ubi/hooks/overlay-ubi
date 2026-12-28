@@ -18,12 +18,23 @@ esac
 # shellcheck disable=SC1091
 . /usr/share/initramfs-tools/hook-functions
 
-for tool in ubiblock ubimkvol ubiattach ubiinfo ubidetach fdtget losetup mkfs.ubifs; do
+for tool in ubiblock ubimkvol ubiattach ubiinfo ubidetach ubiformat ubiupdatevol fdtget losetup mkfs.ubifs; do
 	if command -v "$tool" >/dev/null 2>&1; then
 		copy_exec "$(command -v "$tool")" /sbin
 	fi
 done
 
-for mod in ubi ubifs squashfs overlay loop; do
+for tool in dd cp rm mkdir dirname modprobe; do
+	if command -v "$tool" >/dev/null 2>&1; then
+		copy_exec "$(command -v "$tool")"
+	fi
+done
+
+for mod in ubi ubifs squashfs overlay loop nandsim; do
 	manual_add_modules "$mod" || true
 done
+
+if [ -n "${DESTDIR:-}" ]; then
+	mkdir -p "${DESTDIR}/conf/conf.d"
+	printf 'BOOT=bifrost-ubi\n' >"${DESTDIR}/conf/conf.d/overlay-ubi"
+fi

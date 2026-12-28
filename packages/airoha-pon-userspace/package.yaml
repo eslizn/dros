@@ -9,6 +9,7 @@ depends:
   - airoha-pon-modules
 description: "Upstream Rust airoha-pond and ponctl packaged for Debian systemd with FHS config path /etc/pon/pon.conf."
 patches:
+  - patches/0001-airoha-pond-add-config-flag.patch
   - patches/0001-airoha-pond-add-config-flag.md
 install:
   - src: etc/pon/pon.conf

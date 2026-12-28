@@ -1,5 +1,5 @@
 # Kernel, out-of-tree driver modules, and initramfs overlay tooling are updated
 # atomically via `fit-sysupgrade` so the running FIT volume never diverges from dpkg state.
-Package: linux-image-* linux-headers-* airoha-pon-modules-* airoha-mt76-modules-* initramfs-overlay-ubi
+Package: linux-image-* linux-headers-* airoha-pon-modules airoha-pon-modules-* airoha-mt76-modules airoha-mt76-modules-* initramfs-overlay-ubi
 Pin: release *
 Pin-Priority: -1

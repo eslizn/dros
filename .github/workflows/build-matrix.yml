@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       build_images:
-        description: "Run M1+ cross-compile kernel & FIT image jobs (requires populated patch queues)"
+        description: "Run M1+ cross-compile kernel & FIT image jobs"
         required: false
         type: boolean
         default: false
@@ -46,6 +46,7 @@ jobs:
         run: |
           shellcheck -s sh \
             packages/initramfs-overlay-ubi/hooks/overlay-ubi \
+            packages/initramfs-overlay-ubi/scripts/bifrost-ubi \
             packages/initramfs-overlay-ubi/scripts/local-bottom/overlay-ubi \
             packages/initramfs-overlay-ubi/sbin/apt-restore-packages \
             packages/airoha-pon-userspace/libexec/pon-line-init \
@@ -63,7 +64,7 @@ jobs:
   build-kernel:
     name: Gate 2 - Kernel & Out-of-Tree kmods (${{ matrix.target }} @ ${{ matrix.kernel_stream }})
     needs: validate
-    if: github.event_name == 'workflow_dispatch' && inputs.build_images
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.build_images == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -71,18 +72,93 @@ jobs:
         include: ${{ fromJson(needs.validate.outputs.kernel_jobs) }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build kernel & kmod .deb packages (M1+)
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve artifact metadata
+        id: meta
+        env:
+          TARGET: ${{ matrix.target }}
+          KERNEL_STREAM: ${{ matrix.kernel_stream }}
+          ARCH: ${{ matrix.arch }}
         run: |
-          echo "Target: ${{ matrix.target }}"
-          echo "Kernel stream: ${{ matrix.kernel_stream }} (${{ matrix.upstream }})"
-          echo "Patch dir: targets/${{ matrix.target }}/${{ matrix.patch_dir }}"
-          echo "M1 step: make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- bindeb-pkg"
-          echo "M1 step: compile openwrt-pon-drivers & pbs05/mt76 -> .deb artifacts"
+          artifact_id="${TARGET//\//-}-${KERNEL_STREAM}"
+          cross_compile=""
+          if [ "$ARCH" = "arm64" ]; then
+            cross_compile="aarch64-linux-gnu-"
+          fi
+          printf 'artifact_id=%s\n' "$artifact_id" >> "$GITHUB_OUTPUT"
+          printf 'cross_compile=%s\n' "$cross_compile" >> "$GITHUB_OUTPUT"
+
+      - name: Install cross-build toolchain and Python dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            gcc-aarch64-linux-gnu g++-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            libc6-dev-arm64-cross bc bison flex libssl-dev libelf-dev dwarves \
+            kmod cpio xz-utils zstd device-tree-compiler u-boot-tools \
+            dpkg-dev fakeroot rsync
+          python3 -m pip install "PyYAML>=6.0"
+          if [ -d "$HOME/.cargo/bin" ]; then
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup target add aarch64-unknown-linux-gnu
+
+      - name: Fetch locked upstream sources and firmware
+        run: PYTHONPATH=tools python3 -m bifrost_build upstream fetch
+
+      - name: Verify 3-layer zero-fuzz patch queue
+        env:
+          UPSTREAM_KEY: ${{ matrix.upstream }}
+          TARGET: ${{ matrix.target }}
+          KERNEL_STREAM: ${{ matrix.kernel_stream }}
+        run: |
+          version="$(python3 -c '
+          import os, yaml
+          data = yaml.safe_load(open("upstreams.lock.yaml", encoding="utf-8"))
+          print(data["upstreams"][os.environ["UPSTREAM_KEY"]]["version"])
+          ')"
+          tarball="build/sources/linux-${version}.tar.xz"
+          rm -rf build/sources/patch-verify-tree
+          mkdir -p build/sources/patch-verify-tree
+          tar -xf "$tarball" -C build/sources/patch-verify-tree --strip-components=1
+          git -C build/sources/patch-verify-tree init -q
+          git -C build/sources/patch-verify-tree config user.name "Bifrost CI"
+          git -C build/sources/patch-verify-tree config user.email "ci@bifrost.local"
+          git -C build/sources/patch-verify-tree add -A
+          git -C build/sources/patch-verify-tree commit -q -m "baseline"
+          PYTHONPATH=tools python3 -m bifrost_build upstream verify-patches \
+            --kernel-tree build/sources/patch-verify-tree \
+            --target "$TARGET" \
+            --kernel-stream "$KERNEL_STREAM"
+
+      - name: Build kernel, DTBs, out-of-tree kmods, and NPU firmware
+        run: |
+          PYTHONPATH=tools python3 -m bifrost_build build kernel \
+            --kernel-stream "${{ matrix.kernel_stream }}" \
+            --arch "${{ matrix.arch }}" \
+            --cross-compile "${{ steps.meta.outputs.cross_compile }}"
+
+      - name: Build Bifrost userspace .deb packages
+        run: PYTHONPATH=tools python3 -m bifrost_build build packages --out-dir build/debs/userspace
+
+      - name: Upload kernel and userspace package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: bifrost-kernel-${{ steps.meta.outputs.artifact_id }}
+          path: |
+            build/kernel/artifacts
+            build/debs/kernel
+            build/debs/userspace
+          if-no-files-found: error
 
   build-image:
     name: Gate 3/4 - Rootfs, FIT<=58MiB & QEMU (${{ matrix.board }} / ${{ matrix.suite }} / ${{ matrix.kernel_stream }})
     needs: [validate, build-kernel]
-    if: github.event_name == 'workflow_dispatch' && inputs.build_images
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.build_images == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -90,9 +166,48 @@ jobs:
         include: ${{ fromJson(needs.validate.outputs.image_jobs) }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build per-board Rootfs, FIT .itb & verify gates (M1+)
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve artifact metadata
+        id: meta
+        env:
+          TARGET: ${{ matrix.target }}
+          KERNEL_STREAM: ${{ matrix.kernel_stream }}
         run: |
-          echo "Board: ${{ matrix.board }} (suite=${{ matrix.suite }}, loadaddr=${{ matrix.kernel_loadaddr }})"
-          echo "Gates: FIT <= ${{ matrix.max_fit_size_mib }} MiB, raw Image <= ${{ matrix.max_uncompressed_kernel_mib }} MiB"
-          echo "M1 step: mmdebstrap --variant=apt ${{ matrix.suite }} -> mksquashfs xz -> mkimage -E -B 0x1000 -p 0x1000"
-          echo "M1 step: qemu-system-aarch64 smoke boot to systemd multi-user.target"
+          printf 'artifact_id=%s\n' "${TARGET//\//-}-${KERNEL_STREAM}" >> "$GITHUB_OUTPUT"
+
+      - name: Download kernel and package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: bifrost-kernel-${{ steps.meta.outputs.artifact_id }}
+          path: build
+
+      - name: Install rootfs, FIT, and QEMU dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            mmdebstrap debootstrap debian-archive-keyring squashfs-tools \
+            u-boot-tools device-tree-compiler qemu-user-static binfmt-support \
+            qemu-system-arm
+          python3 -m pip install "PyYAML>=6.0"
+
+      - name: Build per-board Rootfs and FIT .itb image
+        run: |
+          PYTHONPATH=tools python3 -m bifrost_build build image \
+            --board "${{ matrix.board }}" \
+            --suite "${{ matrix.suite }}" \
+            --kernel-stream "${{ matrix.kernel_stream }}" \
+            --kernel-artifacts-dir build/kernel/artifacts \
+            --kernel-deb-dir build/debs/kernel \
+            --userspace-deb-dir build/debs/userspace \
+            --out-dir out
+
+      - name: Upload FIT image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bifrost-image-${{ matrix.board }}-${{ matrix.suite }}-${{ matrix.kernel_stream }}
+          path: out/*.itb
+          if-no-files-found: error

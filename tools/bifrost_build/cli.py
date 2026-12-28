@@ -6,15 +6,35 @@ import argparse
 import json
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
-from bifrost_build.fit_image import render_its
+from bifrost_build.fit_image import MIB, render_its
+from bifrost_build.kernel import (
+    DEFAULT_ARCH,
+    DEFAULT_CROSS_COMPILE,
+    DEFAULT_KERNEL_VERSION,
+    build_all_kernel_artifacts,
+)
 from bifrost_build.loader import (
     build_matrix_plan,
     find_repo_root,
     load_all_boards,
     validate_repo,
 )
-from bifrost_build.sync import build_upstream_status
+from bifrost_build.packages_deb import build_userspace_packages
+from bifrost_build.rootfs import build_board_image
+from bifrost_build.sync import (
+    build_upstream_status,
+    fetch_upstreams,
+    sync_ponwrt_patches_and_dts,
+    verify_patch_queue_clean,
+)
+
+
+def _json_default(obj: Any) -> Any:
+    if isinstance(obj, Path):
+        return str(obj)
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
 
 def _cmd_validate(args: argparse.Namespace) -> int:
@@ -101,6 +121,132 @@ def _cmd_upstream_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_upstream_fetch(args: argparse.Namespace) -> int:
+    repo_root = find_repo_root(Path(args.repo_root) if args.repo_root else None)
+    fetched = fetch_upstreams(
+        repo_root,
+        cache_dir=Path(args.cache_dir) if args.cache_dir else None,
+        include_firmware=not args.no_firmware,
+    )
+    if args.json:
+        print(json.dumps(fetched, indent=2, default=_json_default))
+    else:
+        for name, path in fetched.items():
+            print(f"{name}\t{path}")
+    return 0
+
+
+def _cmd_upstream_sync_ponwrt(args: argparse.Namespace) -> int:
+    repo_root = find_repo_root(Path(args.repo_root) if args.repo_root else None)
+    result = sync_ponwrt_patches_and_dts(
+        repo_root,
+        ponwrt_dir=Path(args.ponwrt_dir) if args.ponwrt_dir else None,
+        kernel_stream=args.kernel_stream,
+        verify_tree=Path(args.verify_tree) if args.verify_tree else None,
+    )
+    if args.json:
+        print(json.dumps(result, indent=2, default=_json_default))
+    else:
+        print(
+            f"Synced DTS ({result['dts_count']} files) from ponwrt @ {result['ponwrt_commit']}"
+        )
+        if result.get("patches_synced"):
+            summary = ", ".join(
+                f"{item['layer']}={item['patch_count']}" for item in result.get("layers", [])
+            )
+            print(f"Patches: {summary}")
+    return 0
+
+
+def _cmd_upstream_verify_patches(args: argparse.Namespace) -> int:
+    repo_root = find_repo_root(Path(args.repo_root) if args.repo_root else None)
+    kernel_tree = (
+        Path(args.kernel_tree)
+        if args.kernel_tree
+        else (repo_root / "build" / "sources" / "patch-verify-tree")
+    )
+    target_parts = Path(args.target)
+    patch_dir = repo_root / "targets" / target_parts / "patches" / args.kernel_stream
+    results = verify_patch_queue_clean(kernel_tree, patch_dir, base_ref=args.base_ref)
+    if args.json:
+        print(json.dumps(results, indent=2))
+    else:
+        print(f"OK: verified {len(results)} patches cleanly (zero fuzz, zero offset)")
+    return 0
+
+
+def _cmd_build_kernel(args: argparse.Namespace) -> int:
+    repo_root = find_repo_root(Path(args.repo_root) if args.repo_root else None)
+    result = build_all_kernel_artifacts(
+        repo_root,
+        kernel_version=args.kernel_version,
+        kernel_stream=args.kernel_stream,
+        arch=args.arch,
+        cross_compile=args.cross_compile,
+        jobs=args.jobs,
+        force=args.force,
+    )
+    if args.json:
+        print(json.dumps(result, indent=2, default=_json_default))
+    else:
+        kinfo = result["kernel"]
+        print(
+            f"OK: built {kinfo['kernel_release']} "
+            f"(Image={kinfo['image_bytes']} B / {kinfo['image_bytes'] / MIB:.2f} MiB, "
+            f"Image.gz={kinfo['image_gz_bytes']} B)"
+        )
+        print(f"  linux-image: {result['linux_image_deb']}")
+        print(f"  pon-modules: {result['pon_modules']['deb']}")
+        print(f"  mt76-modules: {result['mt76_modules']['deb']}")
+        for pkg, info in result["npu_firmware"].items():
+            print(f"  {pkg}: {info['deb']}")
+    return 0
+
+
+def _cmd_build_packages(args: argparse.Namespace) -> int:
+    repo_root = find_repo_root(Path(args.repo_root) if args.repo_root else None)
+    debs = build_userspace_packages(
+        repo_root,
+        out_dir=Path(args.out_dir) if args.out_dir else None,
+    )
+    if args.json:
+        print(json.dumps([str(p) for p in debs], indent=2))
+    else:
+        for deb in debs:
+            print(deb)
+    return 0
+
+
+def _cmd_build_image(args: argparse.Namespace) -> int:
+    repo_root = find_repo_root(Path(args.repo_root) if args.repo_root else None)
+    result = build_board_image(
+        repo_root,
+        args.board,
+        args.suite,
+        kernel_stream=args.kernel_stream,
+        kernel_artifacts_dir=(
+            Path(args.kernel_artifacts_dir) if args.kernel_artifacts_dir else None
+        ),
+        kernel_deb_dir=Path(args.kernel_deb_dir) if args.kernel_deb_dir else None,
+        userspace_deb_dir=Path(args.userspace_deb_dir) if args.userspace_deb_dir else None,
+        out_dir=Path(args.out_dir) if args.out_dir else None,
+        image_id=args.image_id,
+        ssh_authorized_keys=args.ssh_authorized_keys,
+        output_name=args.output_name,
+        use_sudo=not args.no_sudo,
+    )
+    if args.json:
+        print(json.dumps(asdict(result), indent=2, default=_json_default))
+    else:
+        fit = result.fit_result
+        print(
+            f"OK: {result.output_itb} "
+            f"({fit.fit_bytes} B / {fit.fit_bytes / MIB:.2f} MiB, "
+            f"rootfs@{fit.rootfs_offset}+{fit.rootfs_size}, image_id={result.image_id})"
+        )
+    return 0
+
+
 def _cmd_fit_render(args: argparse.Namespace) -> int:
     repo_root = find_repo_root(Path(args.repo_root) if args.repo_root else None)
     boards = load_all_boards(repo_root)
@@ -144,11 +290,65 @@ def build_parser() -> argparse.ArgumentParser:
     p_mlist.add_argument("--json", action="store_true")
     p_mlist.set_defaults(func=_cmd_matrix_list)
 
-    p_up = sub.add_parser("upstream", help="Inspect upstream locks and patch queues")
+    p_up = sub.add_parser("upstream", help="Manage upstream locks, sync, and patch queues")
     usub = p_up.add_subparsers(dest="upstream_cmd", required=True)
     p_ustatus = usub.add_parser("status", help="Show locked upstreams and patch counts")
     p_ustatus.add_argument("--json", action="store_true")
     p_ustatus.set_defaults(func=_cmd_upstream_status)
+    p_ufetch = usub.add_parser("fetch", help="Fetch locked upstream sources and firmware")
+    p_ufetch.add_argument("--cache-dir", default=None)
+    p_ufetch.add_argument("--no-firmware", action="store_true")
+    p_ufetch.add_argument("--json", action="store_true")
+    p_ufetch.set_defaults(func=_cmd_upstream_fetch)
+    p_usync = usub.add_parser(
+        "sync-ponwrt", help="Sync AN7581 DTS and 3-layer patch queue from ponwrt"
+    )
+    p_usync.add_argument("--ponwrt-dir", default=None)
+    p_usync.add_argument("--kernel-stream", default="6.18")
+    p_usync.add_argument("--verify-tree", default=None)
+    p_usync.add_argument("--json", action="store_true")
+    p_usync.set_defaults(func=_cmd_upstream_sync_ponwrt)
+    p_uver = usub.add_parser(
+        "verify-patches", help="Verify 3-layer patch queue applies with zero fuzz/offset"
+    )
+    p_uver.add_argument("--kernel-tree", default=None)
+    p_uver.add_argument("--target", default="airoha/an7581")
+    p_uver.add_argument("--kernel-stream", default="6.18")
+    p_uver.add_argument("--base-ref", default=None)
+    p_uver.add_argument("--json", action="store_true")
+    p_uver.set_defaults(func=_cmd_upstream_verify_patches)
+
+    p_build = sub.add_parser("build", help="Build kernel, packages, and FIT images")
+    bld_sub = p_build.add_subparsers(dest="build_cmd", required=True)
+    p_bk = bld_sub.add_parser("kernel", help="Build kernel, DTBs, OOT modules, and NPU firmware")
+    p_bk.add_argument("--kernel-version", default=DEFAULT_KERNEL_VERSION)
+    p_bk.add_argument("--kernel-stream", default="6.18")
+    p_bk.add_argument("--arch", default=DEFAULT_ARCH)
+    p_bk.add_argument("--cross-compile", default=DEFAULT_CROSS_COMPILE)
+    p_bk.add_argument("--jobs", type=int, default=None)
+    p_bk.add_argument("--force", action="store_true")
+    p_bk.add_argument("--json", action="store_true")
+    p_bk.set_defaults(func=_cmd_build_kernel)
+
+    p_bp = bld_sub.add_parser("packages", help="Build Bifrost userspace .deb packages")
+    p_bp.add_argument("--out-dir", default=None)
+    p_bp.add_argument("--json", action="store_true")
+    p_bp.set_defaults(func=_cmd_build_packages)
+
+    p_bi = bld_sub.add_parser("image", help="Build per-board Debian rootfs and FIT .itb")
+    p_bi.add_argument("--board", required=True)
+    p_bi.add_argument("--suite", required=True)
+    p_bi.add_argument("--kernel-stream", default="6.18")
+    p_bi.add_argument("--kernel-artifacts-dir", default=None)
+    p_bi.add_argument("--kernel-deb-dir", default=None)
+    p_bi.add_argument("--userspace-deb-dir", default=None)
+    p_bi.add_argument("--out-dir", default=None)
+    p_bi.add_argument("--image-id", default=None)
+    p_bi.add_argument("--ssh-authorized-keys", default=None)
+    p_bi.add_argument("--output-name", default=None)
+    p_bi.add_argument("--no-sudo", action="store_true")
+    p_bi.add_argument("--json", action="store_true")
+    p_bi.set_defaults(func=_cmd_build_image)
 
     p_fit = sub.add_parser("fit", help="FIT image utilities")
     fsub = p_fit.add_subparsers(dest="fit_cmd", required=True)

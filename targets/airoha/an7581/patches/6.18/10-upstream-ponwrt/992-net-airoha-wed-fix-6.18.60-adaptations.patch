@@ -1,0 +1,29 @@
+X-Upstream-Source: pbs05/ponwrt
+X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
+X-Upstream-Path: target/linux/airoha/patches-6.18/992-net-airoha-wed-fix-6.18.60-adaptations.patch
+
+---
+diff --git a/drivers/net/ethernet/airoha/airoha_ppe.c b/drivers/net/ethernet/airoha/airoha_ppe.c
+--- a/drivers/net/ethernet/airoha/airoha_ppe.c
++++ b/drivers/net/ethernet/airoha/airoha_ppe.c
+@@ -1685,7 +1685,7 @@ static int airoha_ppe_flush_sram_entries(struct airoha_ppe *ppe)
+ {
+ 	u32 sram_num_entries = airoha_ppe_get_total_sram_num_entries(ppe);
+ 	struct airoha_foe_entry *hwe = ppe->foe;
+-	int i;
++	int i, err;
+ 
+ 	for (i = 0; i < sram_num_entries; i++) {
+ 		memset(&hwe[i], 0, sizeof(*hwe));
+diff --git a/drivers/net/ethernet/airoha/airoha_wed.c b/drivers/net/ethernet/airoha/airoha_wed.c
+--- a/drivers/net/ethernet/airoha/airoha_wed.c
++++ b/drivers/net/ethernet/airoha/airoha_wed.c
+@@ -1463,7 +1463,7 @@ bool airoha_wed_is_active(struct airoha_eth *eth, u8 idx)
+ /* WED v1 leaves wireless receive processing on the CPU. */
+ static void
+ mtk_wed_ppe_check(struct mtk_wed_device *dev, struct sk_buff *skb,
+-		  u32 reason, u32 hash)
++		  u32 reason, u32 hash, u16 wcid)
+ {
+ }
+ 

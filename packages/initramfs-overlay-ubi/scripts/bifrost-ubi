@@ -1,0 +1,31 @@
+#!/bin/sh
+# initramfs-tools boot backend delegating to /scripts/local-bottom/overlay-ubi
+# for hardware UBI FIT and QEMU nandsim acceptance boots without requiring root=.
+
+mount_top() {
+	:
+}
+
+mount_premount() {
+	:
+}
+
+mount_bottom() {
+	:
+}
+
+mountroot() {
+	export rootmnt
+	if [ -f /run/overlay-ubi.mounted ]; then
+		return 0
+	fi
+	if grep -q 'bifrost\.nandsim_fit=' /proc/cmdline 2>/dev/null ||
+		[ -d /sys/class/ubi/ubi0 ] ||
+		[ -z "${ROOT:-}" ]; then
+		/scripts/local-bottom/overlay-ubi
+		return $?
+	fi
+	# shellcheck disable=SC1091
+	. /scripts/local
+	mountroot
+}

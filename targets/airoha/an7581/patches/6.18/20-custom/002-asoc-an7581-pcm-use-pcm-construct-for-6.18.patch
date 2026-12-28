@@ -1,0 +1,20 @@
+From: Bifrost OS <bifrost@localhost>
+Subject: [PATCH] ASoC: airoha: use .pcm_construct for Linux 6.18 compatibility
+
+Upstream patch 252-v7.5-ASoC-airoha-Add-support-for-AN7581-PCM-driver.patch
+targets Linux 7.5 where snd_soc_component_driver renamed .pcm_construct to
+.pcm_new. Use .pcm_construct when building against Linux 6.18.67.
+
+---
+diff --git a/sound/soc/airoha/an7581-pcm.c b/sound/soc/airoha/an7581-pcm.c
+--- a/sound/soc/airoha/an7581-pcm.c
++++ b/sound/soc/airoha/an7581-pcm.c
+@@ -645,7 +645,7 @@
+ static const struct snd_soc_component_driver an7581_pcm_platform = {
+ 	.name = "an7581-pcm-audio",
+ 	.pointer = an7581_pcm_pointer,
+-	.pcm_new = an7581_pcm_new,
++	.pcm_construct = an7581_pcm_new,
+ };
+ 
+ SND_SOC_DAILINK_DEFS(playback,

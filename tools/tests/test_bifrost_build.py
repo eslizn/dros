@@ -67,7 +67,13 @@ def test_matrix_deduplication_and_next_lts_expansion(tmp_path: Path) -> None:
 
     # Copy minimal repo layout and enable next-lts to verify 2x6 expansion.
     repo_copy = tmp_path / "bifrost"
-    shutil.copytree(REPO_ROOT, repo_copy, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+    shutil.copytree(
+        REPO_ROOT,
+        repo_copy,
+        ignore=shutil.ignore_patterns(
+            ".git", "__pycache__", "build", "out", ".pytest_cache", ".ruff_cache"
+        ),
+    )
     matrix_path = repo_copy / "matrix.yaml"
     matrix_data = yaml.safe_load(matrix_path.read_text(encoding="utf-8"))
     for stream in matrix_data["kernel_streams"]:

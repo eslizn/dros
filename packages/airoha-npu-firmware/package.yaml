@@ -1,0 +1,31 @@
+apiVersion: bifrost.io/v1alpha1
+kind: Package
+name: airoha-npu-firmware
+version: "20261228-1"
+arch: all
+provides:
+  - airoha-npu-firmware
+conflicts:
+  - airoha-npu-firmware
+description: "Mutually exclusive Airoha EN7581 NPU firmware packages (wired linux-firmware vs MT7916 Wi-Fi offload hardened RV32 firmware from pbs05/ponwrt)."
+variants:
+  - name: airoha-en7581-npu-firmware
+    version: "20261228-1"
+    upstream: linux-firmware
+    files:
+      - src: airoha/en7581_npu_data.bin
+        dest: /lib/firmware/airoha/en7581_npu_data.bin
+      - src: airoha/en7581_npu_rv32.bin
+        dest: /lib/firmware/airoha/en7581_npu_rv32.bin
+  - name: airoha-en7581-mt7916-npu-firmware
+    version: "20261228-5"
+    upstream: ponwrt
+    hardening_passes:
+      - tdma_length_guard.py
+      - pipeline_order.py
+      - tdma_enqueue_lock.py
+    files:
+      - src: files/en7581_MT7916_npu_data.bin
+        dest: /lib/firmware/airoha/en7581_MT7916_npu_data.bin
+      - src: en7581_MT7916_npu_rv32.bin
+        dest: /lib/firmware/airoha/en7581_MT7916_npu_rv32.bin

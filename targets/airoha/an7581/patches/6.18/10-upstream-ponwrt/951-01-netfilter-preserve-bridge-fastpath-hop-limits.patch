@@ -1,0 +1,60 @@
+From: Homelab maintainers <homelab@localhost>
+Subject: [PATCH] netfilter: preserve hop limits in native bridge flowtables
+X-Upstream-Source: pbs05/ponwrt
+X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
+X-Upstream-Path: target/linux/airoha/patches-6.18/951-01-netfilter-preserve-bridge-fastpath-hop-limits.patch
+
+The native bridge fastpath reuses the IP flow hooks, but forwarding inside
+a bridge must not consume a routing hop. Preserve IPv4 TTL and IPv6 hop
+limit in software and carry bridge provenance to hardware offload rules.
+flow_rule_alloc() zero-initializes the flag, preserving existing routed
+and TC behavior unless the bridge flowtable explicitly marks the rule.
+
+---
+diff --git a/include/net/flow_offload.h b/include/net/flow_offload.h
+--- a/include/net/flow_offload.h
++++ b/include/net/flow_offload.h
+@@ -438,6 +438,8 @@ flow_action_basic_hw_stats_check(const struct flow_action *action,
+ 
+ struct flow_rule {
+ 	struct flow_match	match;
++	/* A bridge fastpath must preserve the IP TTL and IPv6 hop limit. */
++	bool			is_bridge;
+ 	struct flow_action	action;
+ };
+ 
+diff --git a/net/netfilter/nf_flow_table_ip.c b/net/netfilter/nf_flow_table_ip.c
+--- a/net/netfilter/nf_flow_table_ip.c
++++ b/net/netfilter/nf_flow_table_ip.c
+@@ -415,7 +415,8 @@ static int nf_flow_offload_forward(struct nf_flowtable_ctx *ctx,
+ 	iph = ip_hdr(skb);
+ 	nf_flow_nat_ip(flow, skb, thoff, dir, iph);
+ 
+-	ip_decrease_ttl(iph);
++	if (flow_table->type->family != NFPROTO_BRIDGE)
++		ip_decrease_ttl(iph);
+ 	skb_clear_tstamp(skb);
+ 
+ 	/* As ip_forward() does for the packets the flow did not take. */
+@@ -710,7 +711,8 @@ static int nf_flow_offload_ipv6_forward(struct nf_flowtable_ctx *ctx,
+ 	ip6h = ipv6_hdr(skb);
+ 	nf_flow_nat_ipv6(flow, skb, dir, ip6h);
+ 
+-	ip6h->hop_limit--;
++	if (flow_table->type->family != NFPROTO_BRIDGE)
++		ip6h->hop_limit--;
+ 	skb_clear_tstamp(skb);
+ 
+ 	if (flow->priority)
+diff --git a/net/netfilter/nf_flow_table_offload.c b/net/netfilter/nf_flow_table_offload.c
+--- a/net/netfilter/nf_flow_table_offload.c
++++ b/net/netfilter/nf_flow_table_offload.c
+@@ -812,6 +812,8 @@ int nf_flow_rule_bridge(struct net *net, struct flow_offload *flow,
+ 			enum flow_offload_tuple_dir dir,
+ 			struct nf_flow_rule *flow_rule)
+ {
++	flow_rule->rule->is_bridge = true;
++
+ 	if (nf_flow_rule_route_common(net, flow, dir, flow_rule) < 0)
+ 		return -1;
+ 
