@@ -23,18 +23,43 @@ Next Annual LTS     | [Tier-2 Slot: enabled=false]  | [Tier-2 Slot: enabled=fals
 
 ---
 
-## 2. 上游基线锁定与树外模块 `.deb` 化
+## 2. 上游基线锁定、追踪策略与树外模块 `.deb` 化
 
-所有外部上游集中锁定在仓库根目录 `upstreams.lock.yaml`：
+所有外部上游集中锁定在仓库根目录 `upstreams.lock.yaml`，并由顶层 `tracking_policy` 控制内核追踪策略（**默认 `latest-lts`：只追踪最新活跃 Linux LTS，不追踪非 LTS 的 `stable`/`mainline`**，同时支持按需切换）：
+
+| `tracking_policy.kernel_channel` | 行为说明 | 适用场景 |
+| :--- | :--- | :--- |
+| **`latest-lts`（默认）** | 仅筛选 `kernel.org/releases.json` 中 `moniker: "longterm"` 且非 EOL 的最新分支（如忽略 `7.4` `mainline` / `7.3.11` `stable`，选中 `6.18.71`） | 生产推荐默认策略 |
+| `pinned-lts` | 锁定到指定 LTS 分支（配合 `target_stream`，如 `"6.18"`） | 稳定发布期延迟跨大版本升级 |
+| `stable` | 显式允许追踪 `kernel.org` 非 LTS `stable` 分支 | 临时验证最新驱动特性 |
+| `mainline` | 显式允许追踪最新主线内核 | 前沿硬件预研 |
+| `pinned` | 冻结至精确版本号（配合 `target_version`，如 `"6.18.67"`） | 故障复现或定制锁版 |
+
+常用检查与切换命令：
+```bash
+# 按当前策略检查 kernel.org 与 pbs05/* 远端更新（默认 latest-lts）
+PYTHONPATH=tools python3 -m bifrost_build upstream check
+
+# 临时按其他通道预览，不改动锁文件
+PYTHONPATH=tools python3 -m bifrost_build upstream check --channel stable --no-git-remotes
+
+# 调整追踪策略（可选加 --sync-lock 同步写入 version/tarball_url/sha256）
+PYTHONPATH=tools python3 -m bifrost_build upstream configure --channel pinned-lts --stream 6.18
+PYTHONPATH=tools python3 -m bifrost_build upstream configure --channel latest-lts --clear-stream --sync-lock
+```
+
+> `validate` 会强制校验：当 `kernel_channel` 为 `latest-lts` 或 `pinned-lts` 时，所有启用的 `kernel-base` 上游条目必须声明 `channel: longterm`，防止误跟进非 LTS 内核。
 
 | 上游标识 | 仓库来源 | 作用与产出 |
 | :--- | :--- | :--- |
-| `linux-6.18` | `git.kernel.org/.../stable/linux.git` (`linux-6.18.y`) | 主力 LTS 内核基线，通过原生 `make bindeb-pkg` 产出 `linux-image-*.deb` |
-| `linux-next-lts` | `git.kernel.org/.../stable/linux.git` | 下一年度 LTS 向前追踪预留槽 |
-| `ponwrt` | `pbs05/ponwrt` | 提取 `target/linux/airoha/dts`、`patches-6.18` 及 MT7916 NPU 固件定义 |
+| `linux-6.18` | `git.kernel.org/.../stable/linux.git` (`linux-6.18.y`, 当前 `6.18.71`) | 主力 LTS 内核基线，通过原生 `make bindeb-pkg` 产出 `linux-image-*.deb` |
+| `linux-next-lts` | `git.kernel.org/.../stable/linux.git` | 下一年度 LTS 向前追踪预留槽（仅当 `kernel.org` 宣布新 `longterm` 分支后启用） |
+| `openwrt` | `openwrt/openwrt` (`main` @ `40216cca3332`) | 通用 6.18 补丁与基础 AN7581 补丁/DTS 直接上游（164 个同源补丁 + 27 个共享 DTS，仅作上游参照） |
+| `ponwrt` | `pbs05/ponwrt` (`master` @ `c2dec6dfb812`) | `openwrt/openwrt` 之上的 PON/烽火增量层（仅 `sync-ponwrt` 时按需克隆；日常构建仅按 SHA256 单文件拉取 2 个 MT7916 NPU 固件，3 个加固脚本已内化至 `packages/airoha-npu-firmware/tools/`） |
 | `openwrt-pon-drivers` | `pbs05/openwrt-pon-drivers` | 树外编译 `airoha-pon-modules-<kver>.deb`（`airoha-xpon` + `paged-bosa`/`en7572`） |
-| `airoha-mt76` | `pbs05/mt76` | 树外编译 `airoha-mt76-modules-<kver>.deb`，安装至 `/lib/modules/<kver>/updates/` 覆盖主线 `mt7915e`，满足 AN7581 MT7916 NPU RX 队列与 WED 卸载 |
+| `airoha-mt76` | `openwrt/mt76` (`467ae2e3f190`) + 本地 18 枚补丁 | 直接追踪官方 `openwrt/mt76`，叠加 `packages/airoha-mt76-modules/patches/`（17 个 AN7581 MT7916 NPU/WED 补丁 + Linux 6.18 兼容补丁）编译至 `/lib/modules/<kver>/updates/` |
 | `openwrt-pon-userspace` | `pbs05/openwrt-pon-userspace` | 交叉编译 Rust 包 `airoha-pond`/`ponctl`，附加 5 行 `--config` 补丁默认读取 `/etc/pon/pon.conf` |
+| `linux-firmware` | `git.kernel.org/.../firmware/linux-firmware.git` (`release-tag`: `20261224`) | 按官方 `YYYYMMDD` Tag 追踪，提供经 SHA256 校验的 EN7581 NPU 基础固件与 MT7916 Wi-Fi 6 固件 |
 | `uboot-an758x` | `pbs05/uboot-an758x` | 引导与 UBI 分区契约参照（不在主构建中改写） |
 
 > **关键依赖**：`airoha-xpon` 编译时依赖 `airoha-pon-frontends` 导出的符号表（`KBUILD_EXTRA_SYMBOLS`），因此在 `.deb` 构建阶段需先编 `airoha-pon-frontends` 再编 `airoha-xpon`，打包进同一个 `airoha-pon-modules-<kver>.deb`。
@@ -61,7 +86,7 @@ targets/airoha/an7581/patches/6.18/
 
 ## 4. 自动化上游追踪与变基同步流程（`bifrost_build.sync`）
 
-1. **探测（Check）**：定期（GitHub Actions `upstream-sync.yml` 周度任务）或手动执行 `python3 -m bifrost_build upstream status`，对比 `upstreams.lock.yaml` 锁定 Commit 与远端 `kernel.org` / `pbs05/*` 最新状态，生成结构化变更报告。
+1. **探测（Check）**：定期（GitHub Actions `upstream-sync.yml` 周度任务）或手动执行 `python3 -m bifrost_build upstream check`，按 `tracking_policy` 对比 `upstreams.lock.yaml` 锁定版本与 `kernel.org/releases.json`（默认仅筛选 `longterm`）及 `pbs05/*` 远端最新提交，生成结构化变更报告。
 2. **提取与清洗（Import & Sanitize）**：针对 `pbs05/ponwrt` 更新，自动提取 `dts/` 与 `patches-6.18/` 中属于 AN7581 的补丁文件（过滤无关 SoC 及 OpenWrt 专属构建胶水补丁），写入 `X-Upstream-Commit:` 与 `X-Upstream-Source:` 溯源头。
 3. **隔离变基与已合入消重（Rebase & Dedupe）**：在独立 `git worktree` 中按 `00 -> 10 -> 20` 顺序对新小版本内核应用补丁：
    - 若某补丁命中 `git apply --reverse --check`（表明 Linux LTS 小版本已吸收该修复），自动标记为已合入并归档移除；
@@ -85,7 +110,9 @@ targets/airoha/an7581/patches/6.18/
      packages/airoha-pon-userspace/libexec/pon-line-init \
      packages/fit-ubi-upgrade/sbin/fit-sysupgrade \
      features/wifi-mt7916-wed/rootfs/usr/libexec/nft-flowtable-wlan-hook \
-     tools/hw-probe/extract-voip-hw.sh
+     tools/hw-probe/extract-voip-hw.sh \
+     docker/entrypoint.sh \
+     tools/docker-build.sh
    ```
 2. **Gate 2 — 内核与驱动编译**：交叉编译 `linux-image-*.deb`（`arm64`）、DTC 编译检查及树外 `openwrt-pon-drivers` / `pbs05/mt76` 编译校验。
 3. **Gate 3 — 包完整性与双内存红线**：`mmdebstrap` 构建完成后校验 `dpkg --audit` 零破损依赖；封装 `.itb` 后调用 `verify_image_gates()` 强断言 **`.itb <= 58 MiB`** 且 **解压后 `Image <= 36 MiB`**。

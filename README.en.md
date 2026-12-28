@@ -12,9 +12,9 @@ Bifrost OS builds on official Debian (Debian 12 `bookworm` and Debian 13 `trixie
 
 - **Authentic Debian Experience**: Zero proprietary config directories (no `/etc/bifrost/`, `/etc/config/`, or `/etc/board.json`). Every subsystem uses standard Debian `/etc` paths, online `apt install` works out of the box, and the target image ships zero Python.
 - **10G xPON ONU Stack**: Supports `XG-PON`, `XGS-PON`, and `10G-EPON` via `airoha-pond` (OMCI/OAM daemon) and `ponctl`, reads factory optical calibration natively through kernel NVMEM, and lets you configure SN / Registration ID / LOID in `/etc/pon/pon.conf`.
-- **Wire-Speed Hardware Offload**: `nftables` `flowtable` (`flags offload`) drives Airoha NPU PPE (wired) and MT7916 Wi-Fi 6 WED (wireless, via `pbs05/mt76`). Wired and wireless NPU firmware packages are strictly separated per board.
+- **Wire-Speed Hardware Offload**: `nftables` `flowtable` (`flags offload`) drives Airoha NPU PPE (wired) and MT7916 Wi-Fi 6 WED (wireless, via official `openwrt/mt76` + local patch queue). Wired and wireless NPU firmware packages are strictly separated per board.
 - **Flash-Friendly & Atomic Upgrades**: Read-only SquashFS (XZ ARM BCJ) + writable UBIFS (`zstd`) OverlayFS with volatile RAM logs and `zram` minimize NAND wear. First boot automatically reserves a `64 MiB` staging area on U-Boot's full-disk empty volume, enabling live atomic `fit-sysupgrade`, one-command `fit-sysupgrade --rollback`, cross-version config preservation, and `apt-restore-packages`.
-- **Multi-Suite Matrix & Automated Verification**: Shares one LTS kernel `.deb` across `bookworm` and `trixie`, tracks upstream patches with a three-layer zero-fuzz queue, and verifies images end-to-end via `verify qemu` (256 MiB NAND simulation). Declarative profiles make onboarding new boards straightforward.
+- **Multi-Suite Matrix & Automated Verification**: Tracks the **latest active Linux LTS (`longterm`)** by default (automatically ignoring non-LTS `stable`/`mainline` releases, while remaining adjustable via `upstreams.lock.yaml` or CLI); shares one LTS kernel `.deb` across `bookworm` and `trixie`, with a three-layer zero-fuzz patch queue and automated `verify qemu` (256 MiB NAND simulation).
 
 ---
 
@@ -22,11 +22,31 @@ Bifrost OS builds on official Debian (Debian 12 `bookworm` and Debian 13 `trixie
 
 | Board ID | Model | SoC / RAM / Flash | Wired Ports | Wi-Fi / USB | xPON | Measured `.itb` (`≤ 58 MiB`) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `fiberhome_hg5382a` | FiberHome HG5382A | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | None | Yes | Bookworm `49.0 MiB` / Trixie `53.0 MiB` |
+| `fiberhome_hg5382a` | FiberHome HG5382A | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | None | Yes | Bookworm `49.1 MiB` / Trixie `53.1 MiB` |
 | `fiberhome_hg5585f-ct` | FiberHome HG5585F (CT) | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | MT7916D Wi-Fi 6 + USB 3.0 | Yes | Bookworm `50.7 MiB` / Trixie `54.8 MiB` |
 | `fiberhome_hg5585f-cu` | FiberHome HG5585F (CU) | AN7581 / 512M / 256M PNAND | `lan1..4` 1G | MT7916D Wi-Fi 6 + USB 3.0 | Yes | Bookworm `50.7 MiB` / Trixie `54.8 MiB` |
 
 > Always back up stock flash and the `factory` partition before flashing. See [Flashing, Daily Operations & Rollback Guide](docs/en/07-flashing-and-operations.md).
+
+---
+
+## Upstream Dependencies & Locked Versions
+
+All non-APT upstream repositories, source tarballs, and firmware blobs are pinned in [upstreams.lock.yaml](upstreams.lock.yaml) (Debian suites are declared under `suites/*/suite.yaml`):
+
+| Upstream ID | Source / Branch | Locked Version / Commit | Role |
+| :--- | :--- | :--- | :--- |
+| `linux-6.18` | [kernel.org `linux-6.18.y`](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git) (`longterm`) | `6.18.71` | Primary LTS kernel baseline (`latest-lts` policy by default; ignores non-LTS `stable`/`mainline`; `linux-next-lts` slot reserved) |
+| `Debian` | [deb.debian.org](https://deb.debian.org/debian) / `security.debian.org` (`arm64`) | Debian 13 `trixie` (Stable) / Debian 12 `bookworm` (LTS) | Authentic `glibc` + `systemd` + `apt`/`dpkg` userland base (`stable-and-lts`) |
+| `openwrt` | [openwrt/openwrt](https://github.com/openwrt/openwrt) (`main`) | `40216cca3332` (`2026-12-28`) | Direct upstream for generic 6.18 backports and base AN7581 SoC patches/DTS (`164` shared patches + `27` shared DTS; reference only) |
+| `ponwrt` | [pbs05/ponwrt](https://github.com/pbs05/ponwrt) (`master`) | `c2dec6dfb812` (`2026-12-22`) | PON/FiberHome overlay on top of `openwrt/openwrt` (`54` patches + `25` ONU DTS synced on demand via `sync-ponwrt`; regular builds fetch only the 2 SHA256-verified MT7916 NPU blobs, and the 3 hardening scripts live under `packages/airoha-npu-firmware/tools/`) |
+| `openwrt-pon-drivers` | [pbs05/openwrt-pon-drivers](https://github.com/pbs05/openwrt-pon-drivers) (`main`) | `bea1486fc63c` (`2026-12-19`) | First-party out-of-tree kernel modules: `airoha-xpon` and `airoha-pon-frontends` (`paged-bosa` / `en7572`) |
+| `openwrt-pon-userspace` | [pbs05/openwrt-pon-userspace](https://github.com/pbs05/openwrt-pon-userspace) (`main`) | `c5c145a5dd55` (`2026-12-19`) | First-party Rust OMCI/OAM daemon `airoha-pond` (`0.3.0`) and CLI `ponctl` (`0.2.0`) with a local 5-line `--config` patch |
+| `airoha-mt76` | [openwrt/mt76](https://github.com/openwrt/mt76) (`master`) | `467ae2e3f190` (`2026-10-08`) | Direct official `openwrt/mt76` + `18` local patches under `packages/airoha-mt76-modules/patches/` (`17` AN7581 MT7916 NPU/WED patches + Linux 6.18 `mac80211` compat patch) |
+| `linux-firmware` | [kernel.org `linux-firmware.git`](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git) (`release-tag`) | `20261224` / `6569e83cfaab` (`2026-12-24`) | Tracked by official `YYYYMMDD` release tags: EN7581 NPU base firmware and MT7916 blobs (per-file SHA256 verified) |
+| `uboot-an758x` | [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x) (`main`) | `4686fb7f71d7` (`2026-12-19`) | Bootloader and UBI layout contract reference (`64 MiB` `$loadaddr` / `$verifyaddr` verification window; not built) |
+
+> External one-time stock migration tools (`fiberhome-factory`, `an758x-stock2ubi`) are not build dependencies and are documented in [07. Flashing, Daily Operations & Rollback Guide](docs/en/07-flashing-and-operations.md). Run `PYTHONPATH=tools python3 -m bifrost_build upstream status` to inspect locks, or `upstream check` to probe `kernel.org` and upstream remotes. See [03. 2D Build Matrix & Upstream Patch Pipeline](docs/en/03-upstream-and-patches.md) to adjust tracking policy.
 
 ---
 
@@ -112,7 +132,33 @@ Bifrost composes declarative YAML layers: **`targets/` (SoC BSP) + `features/` (
 | Upgrade preserve whitelist | `fit-sysupgrade` / `initramfs-overlay-ubi` | `/etc/sysupgrade.conf` |
 | VoIP SIP endpoint (optional) | `baresip-core` | `/etc/baresip/` |
 
-### Building & Verifying from Source
+### Cross-Platform Build with Docker (Linux / macOS / WSL2)
+
+The repository provides a multi-arch (`linux/amd64` and Apple Silicon / ARM64 `linux/arm64`) [Dockerfile](Dockerfile) and wrapper script [docker-build.sh](tools/docker-build.sh) bundling the cross-compiler toolchain, Rust `stable` (required for `Cargo.lock` v4), `mmdebstrap`, `qemu-user-static` (`binfmt_misc`), and `qemu-system-aarch64`. `--privileged` is used only for `mmdebstrap` `arm64` chroot mounts and `binfmt_misc` registration; the entrypoint automatically restores `out/` ownership back to your host UID:GID on exit:
+
+```bash
+# Build all 6 production FIT (.itb) images (auto-builds the builder image on first run)
+./tools/docker-build.sh build-all
+
+# Build a single board/suite (set BIFROST_VERIFY_QEMU=1 to run QEMU verification after build)
+BIFROST_BOARDS=fiberhome_hg5382a BIFROST_SUITES=trixie ./tools/docker-build.sh build-all
+
+# Run a single step or open an interactive shell inside the container
+./tools/docker-build.sh python3 -m bifrost_build validate
+./tools/docker-build.sh /bin/bash
+```
+
+Or invoke `docker` directly (for CI or custom runners):
+
+```bash
+docker build -t bifrost-builder:latest .
+docker run --rm --privileged \
+  -v "$(pwd):/workspace" \
+  -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+  bifrost-builder:latest build-all
+```
+
+### Building & Verifying from Source (Native Host)
 
 ```bash
 # Validate repository config, resolved boards, and build matrix
@@ -147,6 +193,6 @@ Browse the full [Docs Index](docs/en/README.md) ([中文文档](docs/README.md))
 
 ## Acknowledgements & Disclaimer
 
-Upstream BSP, driver, and bootloader contracts draw on [pbs05/ponwrt](https://github.com/pbs05/ponwrt), [pbs05/openwrt-pon-drivers](https://github.com/pbs05/openwrt-pon-drivers), [pbs05/openwrt-pon-userspace](https://github.com/pbs05/openwrt-pon-userspace), [pbs05/mt76](https://github.com/pbs05/mt76), and [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x).
+Upstream BSP, driver, and bootloader contracts draw on [openwrt/openwrt](https://github.com/openwrt/openwrt), [openwrt/mt76](https://github.com/openwrt/mt76), [pbs05/ponwrt](https://github.com/pbs05/ponwrt), [pbs05/openwrt-pon-drivers](https://github.com/pbs05/openwrt-pon-drivers), [pbs05/openwrt-pon-userspace](https://github.com/pbs05/openwrt-pon-userspace), [pbs05/mt76](https://github.com/pbs05/mt76), and [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x).
 
 This project is intended for technical research and open-source firmware development. Flashing ONU firmware or modifying optical/PON identity parameters can brick your device, erase unique calibration data, or prevent OLT registration. Always back up your full stock flash and `factory` partition first, and comply with local regulations and ISP policies.

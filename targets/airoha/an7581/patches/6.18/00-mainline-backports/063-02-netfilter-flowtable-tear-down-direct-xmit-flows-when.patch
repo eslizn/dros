@@ -157,7 +157,7 @@ new file mode 100644
 diff --git a/net/bridge/br_private.h b/net/bridge/br_private.h
 --- a/net/bridge/br_private.h
 +++ b/net/bridge/br_private.h
-@@ -2000,6 +2000,19 @@ struct nf_br_ops {
+@@ -2001,6 +2001,19 @@ struct nf_br_ops {
  };
  extern const struct nf_br_ops __rcu *nf_br_ops;
  

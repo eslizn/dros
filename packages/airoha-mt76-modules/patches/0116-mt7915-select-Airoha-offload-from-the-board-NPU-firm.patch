@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: pbs05 <27010143+pbs05@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 19:11:04 +0800
+Subject: [PATCH 116/117] mt7915: select Airoha offload from the board NPU
+ firmware
+
+Source: pbs05/ponwrt#140
+
+diff --git a/mt7915/mmio.c b/mt7915/mmio.c
+index 8e4a323..d2c7ab7 100644
+--- a/mt7915/mmio.c
++++ b/mt7915/mmio.c
+@@ -638,6 +638,10 @@ int mt7915_mmio_wed_init(struct mt7915_dev *dev, void *pdev_ptr,
+ 	struct mtk_wed_device *wed = &dev->mt76.mmio.wed;
+ 	int ret;
+ 
++	if (IS_ENABLED(CONFIG_NET_AIROHA_SOC_WED) &&
++	    !mt7915_has_airoha_offload(dev))
++		return 0;
++
+ 	if (!wed_enable)
+ 		return 0;
+ 
+diff --git a/mt7915/mt7915.h b/mt7915/mt7915.h
+index f38d131..7eee937 100644
+--- a/mt7915/mt7915.h
++++ b/mt7915/mt7915.h
+@@ -6,6 +6,7 @@
+ 
+ #include <linux/interrupt.h>
+ #include <linux/ktime.h>
++#include <linux/of.h>
+ #include "../mt76_connac.h"
+ #include "regs.h"
+ 
+@@ -588,6 +589,19 @@ int mt7915_mcu_fw_dbg_ctrl(struct mt7915_dev *dev, u32 module, u8 level);
+ void mt7915_mcu_rx_event(struct mt7915_dev *dev, struct sk_buff *skb);
+ void mt7915_mcu_exit(struct mt7915_dev *dev);
+ 
++/* Multi-profile images share mt7915e across boards with different NPU firmware. */
++static inline bool mt7915_has_airoha_offload(struct mt7915_dev *dev)
++{
++	struct device_node *np;
++	bool enabled;
++
++	np = of_parse_phandle(dev->mt76.dev->of_node, "airoha,npu", 0);
++	enabled = of_property_read_bool(np, "airoha,npu-mt7916-rx");
++	of_node_put(np);
++
++	return enabled;
++}
++
+ #ifdef CONFIG_MT7915_NPU
+ void mt7915_intra_observe(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
+ 			  struct sk_buff *skb, struct ieee80211_sta *ssta,
+diff --git a/mt7915/npu.c b/mt7915/npu.c
+index c5fd732..9264fda 100644
+--- a/mt7915/npu.c
++++ b/mt7915/npu.c
+@@ -605,7 +605,7 @@ int mt7915_npu_init(struct mt7915_dev *dev)
+ 	u8 queue;
+ 	int i, j, err;
+ 
+-	if (!npu_enable)
++	if (!npu_enable || !mt7915_has_airoha_offload(dev))
+ 		return -EOPNOTSUPP;
+ 
+ 	bridge = pci_find_host_bridge(to_pci_dev(device)->bus);

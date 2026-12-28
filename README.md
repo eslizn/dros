@@ -12,9 +12,9 @@ Bifrost OS 基于官方 Debian（Debian 12 `bookworm` 与 Debian 13 `trixie`）�
 
 - **原汁原味 Debian 体验**：零私有配置目录（无 `/etc/bifrost/`、无 `/etc/config/`、无 `/etc/board.json`），所有服务直接使用标准 Debian `/etc` 路径，支持在线 `apt install`，目标机零 Python。
 - **10G xPON 光猫完整接入**：支持 `XG-PON`、`XGS-PON`、`10G-EPON`（`airoha-pond` OMCI/OAM 代理 + `ponctl`），通过内核 NVMEM 原生读取光校准参数，并可在 `/etc/pon/pon.conf` 中自定义 SN / Registration ID / LOID。
-- **线速硬件流表卸载**：基于 `nftables` `flowtable`（`flags offload`）联动 Airoha NPU PPE（有线）与 MT7916 Wi-Fi 6 WED（无线，基于 `pbs05/mt76`）；按板严格分流有线版与无线版 NPU 固件，避免误刷崩溃。
+- **线速硬件流表卸载**：基于 `nftables` `flowtable`（`flags offload`）联动 Airoha NPU PPE（有线）与 MT7916 Wi-Fi 6 WED（无线，基于官方 `openwrt/mt76` + 本地补丁集）；按板严格分流有线版与无线版 NPU 固件，避免误刷崩溃。
 - **闪存友好与原子升级回滚**：只读 SquashFS（XZ ARM BCJ）+ 可写 UBIFS（`zstd`）OverlayFS，内存 `volatile` 日志与 `zram` 降低 NAND 磨损；首启自动为 U-Boot 满盘空白卷预留 `64 MiB` 暂存区，支持活体原子 `fit-sysupgrade`、一键 `fit-sysupgrade --rollback`、跨版本配置保留与 `apt-restore-packages`。
-- **多版本矩阵与自动化验收**：同一份 LTS 内核 `.deb` 跨 `bookworm` / `trixie` 复用，配合三层零偏移上游补丁追踪与内置 `verify qemu`（256 MiB NAND 仿真）端到端验收；内核与板级声明解耦，便于持续扩展新平台与新机型。
+- **多版本矩阵与自动化验收**：默认追踪**最新活跃 Linux LTS（`longterm`）**（自动忽略非 LTS 的 `stable`/`mainline` 新版本，同时支持通过 `upstreams.lock.yaml` 或 CLI 灵活切换策略）；同一份 LTS 内核 `.deb` 跨 `bookworm` / `trixie` 复用，配合三层零偏移上游补丁追踪与内置 `verify qemu`（256 MiB NAND 仿真）端到端验收。
 
 ---
 
@@ -22,11 +22,31 @@ Bifrost OS 基于官方 Debian（Debian 12 `bookworm` 与 Debian 13 `trixie`）�
 
 | 设备 ID | 型号 | SoC / 内存 / 闪存 | 有线网口 | 无线 / USB | xPON | 实测 `.itb`（`≤ 58 MiB`） |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `fiberhome_hg5382a` | FiberHome HG5382A | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | 无 | 是 | Bookworm `49.0 MiB` / Trixie `53.0 MiB` |
+| `fiberhome_hg5382a` | FiberHome HG5382A | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | 无 | 是 | Bookworm `49.1 MiB` / Trixie `53.1 MiB` |
 | `fiberhome_hg5585f-ct` | FiberHome HG5585F (CT) | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | MT7916D Wi-Fi 6 + USB 3.0 | 是 | Bookworm `50.7 MiB` / Trixie `54.8 MiB` |
 | `fiberhome_hg5585f-cu` | FiberHome HG5585F (CU) | AN7581 / 512M / 256M PNAND | `lan1..4` 全千兆 | MT7916D Wi-Fi 6 + USB 3.0 | 是 | Bookworm `50.7 MiB` / Trixie `54.8 MiB` |
 
 > 刷机前请先备份原厂全闪存与 `factory` 分区，详细步骤见 [实机刷机、日常运维与故障回滚指南](docs/07-flashing-and-operations.md)。
+
+---
+
+## 上游依赖与锁定版本
+
+所有非 APT 上游仓库、源码包与固件 Blob 均集中锁定于 [upstreams.lock.yaml](upstreams.lock.yaml)（Debian 发行版定义见 `suites/*/suite.yaml`）：
+
+| 上游标识 | 来源 / 分支 | 当前锁定版本 / Commit | 用途说明 |
+| :--- | :--- | :--- | :--- |
+| `linux-6.18` | [kernel.org `linux-6.18.y`](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git) (`longterm`) | `6.18.71` | 主力 LTS 内核基线（默认策略 `latest-lts`，自动忽略非 LTS `stable`/`mainline`；预留 `linux-next-lts` 槽位） |
+| `Debian` | [deb.debian.org](https://deb.debian.org/debian) / `security.debian.org` (`arm64`) | Debian 13 `trixie`（Stable） / Debian 12 `bookworm`（LTS） | 原生 `glibc` + `systemd` + `apt`/`dpkg` 用户态基底（`stable-and-lts`） |
+| `openwrt` | [openwrt/openwrt](https://github.com/openwrt/openwrt) (`main`) | `40216cca3332`（`2026-12-28`） | 通用 6.18 补丁及基础 AN7581 SoC 补丁/DTS 直接上游（`164` 个同源补丁 + `27` 个共享 DTS；仅按需参照） |
+| `ponwrt` | [pbs05/ponwrt](https://github.com/pbs05/ponwrt) (`master`) | `c2dec6dfb812`（`2026-12-22`） | `openwrt/openwrt` 之上的 PON/烽火增量层（`54` 个补丁 + `25` 个光猫 DTS 仅 `sync-ponwrt` 时按需克隆；日常构建仅按 SHA256 单文件直拉 2 个 MT7916 NPU 固件，3 个加固脚本已内化至 `packages/airoha-npu-firmware/tools/`） |
+| `openwrt-pon-drivers` | [pbs05/openwrt-pon-drivers](https://github.com/pbs05/openwrt-pon-drivers) (`main`) | `bea1486fc63c`（`2026-12-19`） | 一手树外内核模块：`airoha-xpon`、`airoha-pon-frontends`（`paged-bosa` / `en7572`） |
+| `openwrt-pon-userspace` | [pbs05/openwrt-pon-userspace](https://github.com/pbs05/openwrt-pon-userspace) (`main`) | `c5c145a5dd55`（`2026-12-19`） | 一手 Rust OMCI/OAM 代理 `airoha-pond`（`0.3.0`）与 CLI `ponctl`（`0.2.0`），叠加本地 5 行 `--config` 补丁 |
+| `airoha-mt76` | [openwrt/mt76](https://github.com/openwrt/mt76) (`master`) | `467ae2e3f190`（`2026-10-08`） | 直接追踪官方 `openwrt/mt76` + `packages/airoha-mt76-modules/patches/` 本地 `18` 枚补丁队列（`17` 个 AN7581 MT7916 NPU/WED 补丁 + Linux 6.18 `mac80211` 兼容补丁） |
+| `linux-firmware` | [kernel.org `linux-firmware.git`](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git) (`release-tag`) | `20261224` / `6569e83cfaab`（`2026-12-24`） | 按官方 `YYYYMMDD` 发版 Tag 追踪：EN7581 NPU 基础固件与 MT7916 固件（逐文件 SHA256 校验） |
+| `uboot-an758x` | [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x) (`main`) | `4686fb7f71d7`（`2026-12-19`） | 引导与 UBI 分区契约参照（`64 MiB` `$loadaddr` / `$verifyaddr` 刷写校验窗口，不参与构建） |
+
+> 首次从原厂固件迁移使用的外部工具（`fiberhome-factory`、`an758x-stock2ubi`）不参与构建，详见 [07. 实机刷机、日常运维与故障回滚指南](docs/07-flashing-and-operations.md)。可随时运行 `PYTHONPATH=tools python3 -m bifrost_build upstream status` 查看锁定状态，或运行 `upstream check` 探测 `kernel.org` 与上游远端更新；调整内核追踪策略见 [03. 二维版本矩阵与上游补丁追踪流水线](docs/03-upstream-and-patches.md)。
 
 ---
 
@@ -112,7 +132,33 @@ Bifrost 通过声明式 YAML 组合 **`targets/`（SoC BSP）+ `features/`（即
 | 跨版本升级保留白名单 | `fit-sysupgrade` / `initramfs-overlay-ubi` | `/etc/sysupgrade.conf` |
 | VoIP 软电话（可选） | `baresip-core` | `/etc/baresip/` |
 
-### 从源码构建与校验
+### 使用 Docker 跨平台构建（Linux / macOS / WSL2）
+
+仓库根目录提供多架构（`linux/amd64` 与 Apple Silicon / ARM64 `linux/arm64`）[Dockerfile](Dockerfile) 与一键包装脚本 [docker-build.sh](tools/docker-build.sh)，内置交叉编译工具链、Rust `stable`（适配 `Cargo.lock` v4）、`mmdebstrap`、`qemu-user-static`（`binfmt_misc`）与 `qemu-system-aarch64`。`--privileged` 仅用于在容器内执行 `mmdebstrap` `arm64` chroot 挂载与自动注册 `binfmt_misc`，脚本退出时会自动把 `out/` 等产物属主恢复为当前宿主机用户：
+
+```bash
+# 一键构建全部 6 个生产 FIT (.itb) 固件包（首次自动构建镜像）
+./tools/docker-build.sh build-all
+
+# 仅构建指定板型与发行版（可选加 BIFROST_VERIFY_QEMU=1 自动跑完 QEMU 验收）
+BIFROST_BOARDS=fiberhome_hg5382a BIFROST_SUITES=trixie ./tools/docker-build.sh build-all
+
+# 在容器内执行单步命令或进入交互终端
+./tools/docker-build.sh python3 -m bifrost_build validate
+./tools/docker-build.sh /bin/bash
+```
+
+也可直接调用原生 `docker` 命令（适合 CI 或不使用包装脚本的平台）：
+
+```bash
+docker build -t bifrost-builder:latest .
+docker run --rm --privileged \
+  -v "$(pwd):/workspace" \
+  -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+  bifrost-builder:latest build-all
+```
+
+### 从宿主机源码构建与校验
 
 ```bash
 # 校验配置、查看已解析板卡与构建矩阵
@@ -147,6 +193,6 @@ PYTHONPATH=tools python3 -m bifrost_build verify qemu \
 
 ## 致谢与免责声明
 
-本项目上游 BSP、驱动与引导契约参考并感谢 [pbs05/ponwrt](https://github.com/pbs05/ponwrt)、[pbs05/openwrt-pon-drivers](https://github.com/pbs05/openwrt-pon-drivers)、[pbs05/openwrt-pon-userspace](https://github.com/pbs05/openwrt-pon-userspace)、[pbs05/mt76](https://github.com/pbs05/mt76) 与 [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x)。
+本项目上游 BSP、驱动与引导契约参考并感谢 [openwrt/openwrt](https://github.com/openwrt/openwrt)、[openwrt/mt76](https://github.com/openwrt/mt76)、[pbs05/ponwrt](https://github.com/pbs05/ponwrt)、[pbs05/openwrt-pon-drivers](https://github.com/pbs05/openwrt-pon-drivers)、[pbs05/openwrt-pon-userspace](https://github.com/pbs05/openwrt-pon-userspace)、[pbs05/mt76](https://github.com/pbs05/mt76) 与 [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x)。
 
 本项目仅用于技术研究与开源固件构建。刷写光猫固件或修改光模块/PON 身份参数可能导致变砖、校准数据丢失或无法注册 OLT。操作前请务必完整备份原厂闪存及 `factory` 分区，并遵守当地法规与运营商接入规范。

@@ -1,9 +1,9 @@
 From: Bifrost OS <dev@bifrost.local>
-Subject: [PATCH] mt76: compatibility with mainline Linux 6.18.67 mac80211
+Subject: [PATCH] mt76: compatibility with mainline Linux 6.18 LTS mac80211
 
 pbs05/mt76 targets OpenWrt's patched mac80211 tree (which includes
 backported 6.19+ struct/API changes and OpenWrt subsys patches 390/601).
-Guard those call sites cleanly for mainline Linux 6.18.67.
+Guard those call sites cleanly for mainline Linux 6.18 LTS.
 
 --- a/mt76_connac_mac.c
 +++ b/mt76_connac_mac.c

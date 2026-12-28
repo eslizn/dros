@@ -8,10 +8,11 @@ gates:
   max_fit_size_mib: 58
   max_uncompressed_kernel_mib: 36
 
-# Kernel tracking streams: forward-looking LTS architecture.
+# Kernel tracking streams: tracks the latest active Linux LTS ("longterm") by default,
+# ignoring non-LTS "stable"/"mainline" releases unless adjusted in upstreams.lock.yaml
+# (tracking_policy) or via `bifrost_build upstream configure`.
 # Note: Linux 6.12 LTS is intentionally omitted because Airoha AN7581 NPU/PPE/NFC/PCM drivers
 # landed in 6.15-6.18+; reverse-backporting across major networking/mac80211 API breaks is unsafe.
-# The pipeline keeps full multi-kernel support ready for the next annual LTS release.
 kernel_streams:
   - id: "6.18"
     tier: 1
@@ -25,7 +26,7 @@ kernel_streams:
     enabled: false
     upstream: linux-next-lts
     patch_dir: patches/next-lts
-    description: "Forward-looking slot for the next annual Linux LTS release (e.g. 7.x)"
+    description: "Forward-looking slot for the next kernel.org longterm LTS branch (non-LTS releases ignored unless tracking_policy is overridden)"
 
 debian_suites:
   - id: trixie

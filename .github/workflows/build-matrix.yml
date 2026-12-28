@@ -52,7 +52,9 @@ jobs:
             packages/airoha-pon-userspace/libexec/pon-line-init \
             packages/fit-ubi-upgrade/sbin/fit-sysupgrade \
             features/wifi-mt7916-wed/rootfs/usr/libexec/nft-flowtable-wlan-hook \
-            tools/hw-probe/extract-voip-hw.sh
+            tools/hw-probe/extract-voip-hw.sh \
+            docker/entrypoint.sh \
+            tools/docker-build.sh
 
       - name: Emit deduplicated 2D build matrix
         id: matrix

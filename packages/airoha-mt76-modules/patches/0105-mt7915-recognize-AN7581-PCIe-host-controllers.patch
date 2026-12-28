@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: czghzh <czghzh@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 19:11:04 +0800
+Subject: [PATCH 105/117] mt7915: recognize AN7581 PCIe host controllers
+
+Source: pbs05/ponwrt#140
+
+diff --git a/mt7915/dma.c b/mt7915/dma.c
+index 4eb7db8..6963cab 100644
+--- a/mt7915/dma.c
++++ b/mt7915/dma.c
+@@ -455,8 +455,13 @@ int mt7915_dma_init(struct mt7915_dev *dev, struct mt7915_phy *phy2)
+ 	mt7915_dma_disable(dev, true);
+ 
+ 	ret = mt7915_npu_init(dev);
+-	if (ret)
++	if (ret == -EOPNOTSUPP) {
++		/* NPU RX offload is optional: keep WED/probe working. */
++		dev_info(mdev->dev,
++			 "NPU WLAN offload not supported, continuing without it\n");
++	} else if (ret) {
+ 		return ret;
++	}
+ 
+ 	if (mtk_wed_device_active(&mdev->mmio.wed)) {
+ 		if (!is_mt798x(mdev)) {
+diff --git a/mt7915/npu.c b/mt7915/npu.c
+index 20b7126..553ee1e 100644
+--- a/mt7915/npu.c
++++ b/mt7915/npu.c
+@@ -393,7 +393,13 @@ int mt7915_npu_init(struct mt7915_dev *dev)
+ 	err = of_address_to_resource(bridge->dev.parent->of_node, 0, &res);
+ 	if (err)
+ 		return err;
+-	if (res.start != 0x1fa91000 && res.start != 0x1fa92000)
++	/* PonWrt: an7581 boards describe the two PCIe host bridges at
++	 * 0x1fc00000 (pcie0) and 0x1fc20000 (pcie1). The vendor tree uses
++	 * 0x1fa91000/0x1fa92000 for the same blocks in its own DTS, so accept
++	 * both layouts.
++	 */
++	if (res.start != 0x1fa91000 && res.start != 0x1fa92000 &&
++	    res.start != 0x1fc00000 && res.start != 0x1fc20000)
+ 		return -EOPNOTSUPP;
+ 
+ 	npu = airoha_npu_get(device);
+@@ -408,8 +414,10 @@ int mt7915_npu_init(struct mt7915_dev *dev)
+ 		goto put_npu;
+ 	}
+ 	/* The vendor mailbox uses P0 = 0 and P1 = 1. */
+-	priv->port = res.start == 0x1fa92000;
++	priv->port = res.start == 0x1fa92000 || res.start == 0x1fc20000;
+ 	priv->model = model;
++	dev_info(device, "npu: host bridge %pR port %u model %d\n",
++		 &res, priv->port, model);
+ 	priv->band_mask = dev->dbdc_support ? GENMASK(1, 0) :
+ 			  BIT(dev->phy.mt76->band_idx);
+ 	mutex_lock(&mt7915_npu_lock);

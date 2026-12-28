@@ -12,9 +12,22 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from bifrost_build.loader import load_features
+from bifrost_build.loader import load_features, load_matrix, load_upstreams
 
-DEFAULT_KERNEL_VERSION = "6.18.67"
+DEFAULT_KERNEL_VERSION = "6.18.71"
+
+
+def resolve_locked_kernel_version(repo_root: Path, kernel_stream: str = "6.18") -> str:
+    """Resolve the pinned kernel version for a matrix stream from upstreams.lock.yaml."""
+    matrix = load_matrix(repo_root)
+    lock = load_upstreams(repo_root)
+    upstreams = lock.get("upstreams", {})
+    for stream in matrix.kernel_streams:
+        if stream.id == kernel_stream:
+            version = upstreams.get(stream.upstream, {}).get("version")
+            if version:
+                return str(version)
+    return DEFAULT_KERNEL_VERSION
 DEFAULT_LOCALVERSION = "-bifrost-an7581"
 DEFAULT_CROSS_COMPILE = "aarch64-linux-gnu-"
 DEFAULT_ARCH = "arm64"
@@ -875,7 +888,7 @@ def build_mt76_modules_deb(
     cross_compile: str = DEFAULT_CROSS_COMPILE,
     jobs: int | None = None,
 ) -> dict[str, Any]:
-    """Cross-compile pbs05/mt76 for MT7916 + AN7581 NPU WED and verify module params."""
+    """Cross-compile openwrt/mt76 + Bifrost AN7581 NPU WED patch queue and verify module params."""
     nproc = jobs or os.cpu_count() or 4
     krel = get_kernel_release(kernel_src, arch=arch, cross_compile=cross_compile)
     src_origin = repo_root / "build" / "sources" / "airoha-mt76"
@@ -997,7 +1010,7 @@ def build_mt76_modules_deb(
             "Priority": "optional",
             "Maintainer": "Bifrost OS <dev@bifrost.local>",
             "Depends": f"linux-image-{krel}",
-            "Description": "Out-of-tree pbs05/mt76 drivers for MT7916 + AN7581 NPU WED\n"
+            "Description": "Out-of-tree openwrt/mt76 + Bifrost AN7581 NPU WED patch queue\n"
             " Installed into updates/airoha-mt76/ to override mainline mt7915e.",
         },
     )
@@ -1068,8 +1081,9 @@ def build_npu_firmware_debs(repo_root: Path, out_dir: Path) -> dict[str, Any]:
         "data_sha256": _sha256(wired_data),
     }
 
-    # 2. MT7916 Wi-Fi offload NPU firmware with all 3 RV32 TDMA hardening passes.
-    ponwrt_fw = (
+    # 2. MT7916 Wi-Fi offload NPU firmware with all 3 internalized RV32 TDMA hardening passes.
+    ponwrt_fw_cache = repo_root / "build" / "sources" / "ponwrt-firmware"
+    ponwrt_fw_legacy = (
         repo_root
         / "build"
         / "sources"
@@ -1077,10 +1091,12 @@ def build_npu_firmware_debs(repo_root: Path, out_dir: Path) -> dict[str, Any]:
         / "package"
         / "firmware"
         / "airoha-en7581-mt7916-npu-firmware"
+        / "files"
     )
-    stock_data = ponwrt_fw / "files" / "en7581_MT7916_npu_data.bin"
-    stock_rv32 = ponwrt_fw / "files" / "en7581_MT7916_npu_rv32.bin"
-    tools_dir = ponwrt_fw / "tools"
+    fw_files_dir = ponwrt_fw_cache if ponwrt_fw_cache.is_dir() else ponwrt_fw_legacy
+    stock_data = fw_files_dir / "en7581_MT7916_npu_data.bin"
+    stock_rv32 = fw_files_dir / "en7581_MT7916_npu_rv32.bin"
+    tools_dir = repo_root / "packages" / "airoha-npu-firmware" / "tools"
     passes = (
         tools_dir / "tdma_length_guard.py",
         tools_dir / "pipeline_order.py",
@@ -1146,7 +1162,7 @@ def build_npu_firmware_debs(repo_root: Path, out_dir: Path) -> dict[str, Any]:
 def build_all_kernel_artifacts(
     repo_root: Path,
     *,
-    kernel_version: str = DEFAULT_KERNEL_VERSION,
+    kernel_version: str | None = None,
     kernel_stream: str = "6.18",
     arch: str = DEFAULT_ARCH,
     cross_compile: str = DEFAULT_CROSS_COMPILE,
@@ -1155,12 +1171,15 @@ def build_all_kernel_artifacts(
 ) -> dict[str, Any]:
     """Run full kernel, DTBs, out-of-tree modules, and NPU firmware build pipeline."""
     repo_root = repo_root.resolve()
+    effective_version = kernel_version or resolve_locked_kernel_version(repo_root, kernel_stream)
     debs_out = repo_root / "build" / "debs" / "kernel"
     debs_out.mkdir(parents=True, exist_ok=True)
+    for stale in debs_out.glob("*.deb"):
+        stale.unlink()
 
     kernel_src = prepare_kernel_source(
         repo_root,
-        kernel_version=kernel_version,
+        kernel_version=effective_version,
         kernel_stream=kernel_stream,
         force=force,
     )
@@ -1176,7 +1195,7 @@ def build_all_kernel_artifacts(
         kernel_src,
         repo_root,
         debs_out,
-        kernel_version=kernel_version,
+        kernel_version=effective_version,
         arch=arch,
         cross_compile=cross_compile,
     )
@@ -1184,7 +1203,7 @@ def build_all_kernel_artifacts(
         kernel_src,
         repo_root,
         debs_out,
-        kernel_version=kernel_version,
+        kernel_version=effective_version,
         arch=arch,
         cross_compile=cross_compile,
         jobs=jobs,
@@ -1193,7 +1212,7 @@ def build_all_kernel_artifacts(
         kernel_src,
         repo_root,
         debs_out,
-        kernel_version=kernel_version,
+        kernel_version=effective_version,
         arch=arch,
         cross_compile=cross_compile,
         jobs=jobs,

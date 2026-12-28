@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: czghzh <czghzh@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 19:11:04 +0800
+Subject: [PATCH 106/117] mt7915: expose NPU RX offload as a module option
+
+Source: pbs05/ponwrt#140
+
+diff --git a/mt7915/npu.c b/mt7915/npu.c
+index 553ee1e..cc89b5a 100644
+--- a/mt7915/npu.c
++++ b/mt7915/npu.c
+@@ -378,6 +378,11 @@ void mt7915_npu_cleanup(struct mt7915_dev *dev)
+ 	dev->npu = NULL;
+ }
+ 
++static bool npu_enable = true;
++module_param(npu_enable, bool, 0644);
++MODULE_PARM_DESC(npu_enable,
++		 "Enable the Airoha NPU Wi-Fi RX offload path (default: 1)");
++
+ int mt7915_npu_init(struct mt7915_dev *dev)
+ {
+ 	struct device *device = dev->mt76.dev;
+@@ -389,6 +394,9 @@ int mt7915_npu_init(struct mt7915_dev *dev)
+ 	u8 queue;
+ 	int i, j, err;
+ 
++	if (!npu_enable)
++		return -EOPNOTSUPP;
++
+ 	bridge = pci_find_host_bridge(to_pci_dev(device)->bus);
+ 	err = of_address_to_resource(bridge->dev.parent->of_node, 0, &res);
+ 	if (err)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import shutil
 import subprocess
@@ -12,12 +13,23 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from bifrost_build.loader import load_upstreams
+import yaml
+
+from bifrost_build.loader import VALID_KERNEL_CHANNELS, load_upstreams
 
 PATCH_LAYERS = ("00-mainline-backports", "10-upstream-ponwrt", "20-custom")
 UPSTREAM_COMMIT_RE = re.compile(r"^X-Upstream-Commit:\s*([0-9a-fA-F]{7,40})\s*$", re.MULTILINE)
 DIFF_HDR_RE = re.compile(r"^(?:diff --git |Index: |--- (?:a/|/dev/null))", re.MULTILINE)
 FILE_HDR_RE = re.compile(r"^(?:---|\+\+\+) (?:a/|b/)?([^\t\r\n]+)", re.MULTILINE)
+VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-rc(\d+))?$")
+
+DEFAULT_RELEASES_FEED_URL = "https://www.kernel.org/releases.json"
+CHANNEL_ALLOWED_MONIKERS: dict[str, frozenset[str]] = {
+    "latest-lts": frozenset({"longterm"}),
+    "pinned-lts": frozenset({"longterm"}),
+    "stable": frozenset({"longterm", "stable"}),
+    "mainline": frozenset({"longterm", "stable", "mainline"}),
+}
 
 LINUX_FIRMWARE_BASE_URL = (
     "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain"
@@ -32,7 +44,6 @@ LINUX_FIRMWARE_FILES = (
 
 # Exact git repositories cloned into build/sources/<name>.
 FETCH_GIT_UPSTREAMS = (
-    "ponwrt",
     "openwrt-pon-drivers",
     "openwrt-pon-userspace",
     "airoha-mt76",
@@ -460,14 +471,18 @@ def fetch_upstreams(
     sources_dir.mkdir(parents=True, exist_ok=True)
     fetched: dict[str, Path] = {}
 
-    kernel_info = upstreams.get("linux-6.18", {})
-    version = kernel_info.get("version")
-    tarball_url = kernel_info.get("tarball_url")
-    sha256 = kernel_info.get("sha256")
-    if version and tarball_url:
-        tarball = sources_dir / f"linux-{version}.tar.xz"
-        expected_sha = str(sha256) if sha256 else None
-        fetched["linux-6.18"] = _download_file(str(tarball_url), tarball, expected_sha)
+    for name, info in upstreams.items():
+        if not isinstance(info, dict) or info.get("role") != "kernel-base":
+            continue
+        if not info.get("enabled", True):
+            continue
+        version = info.get("version")
+        tarball_url = info.get("tarball_url")
+        sha256 = info.get("sha256")
+        if version and tarball_url:
+            tarball = sources_dir / f"linux-{version}.tar.xz"
+            expected_sha = str(sha256) if sha256 else None
+            fetched[name] = _download_file(str(tarball_url), tarball, expected_sha)
 
     for name in FETCH_GIT_UPSTREAMS:
         info = upstreams.get(name)
@@ -483,9 +498,48 @@ def fetch_upstreams(
 
     if include_firmware:
         fw_dir = sources_dir / "linux-firmware"
-        for rel in LINUX_FIRMWARE_FILES:
-            _download_file(f"{LINUX_FIRMWARE_BASE_URL}/{rel}", fw_dir / rel)
-        fetched["linux-firmware"] = fw_dir
+        fw_info = upstreams.get("linux-firmware")
+        if isinstance(fw_info, dict):
+            if fw_info.get("enabled", True):
+                base_url = str(fw_info.get("plain_base_url") or LINUX_FIRMWARE_BASE_URL).rstrip("/")
+                commit = fw_info.get("commit")
+                query = f"?id={commit}" if commit else ""
+                files_map = fw_info.get("files")
+                if isinstance(files_map, dict) and files_map:
+                    for rel, sha256 in files_map.items():
+                        _download_file(
+                            f"{base_url}/{rel}{query}",
+                            fw_dir / str(rel),
+                            str(sha256) if sha256 else None,
+                        )
+                else:
+                    for rel in LINUX_FIRMWARE_FILES:
+                        _download_file(f"{base_url}/{rel}{query}", fw_dir / rel)
+                fetched["linux-firmware"] = fw_dir
+        else:
+            for rel in LINUX_FIRMWARE_FILES:
+                _download_file(f"{LINUX_FIRMWARE_BASE_URL}/{rel}", fw_dir / rel)
+            fetched["linux-firmware"] = fw_dir
+
+        ponwrt_info = upstreams.get("ponwrt")
+        if (
+            isinstance(ponwrt_info, dict)
+            and ponwrt_info.get("enabled", True)
+            and isinstance(ponwrt_info.get("firmware_files"), dict)
+            and ponwrt_info["firmware_files"]
+        ):
+            raw_base = str(
+                ponwrt_info.get("raw_base_url") or "https://raw.githubusercontent.com/pbs05/ponwrt"
+            ).rstrip("/")
+            ponwrt_commit = str(ponwrt_info["commit"])
+            ponwrt_fw_dir = sources_dir / "ponwrt-firmware"
+            for rel, sha256 in ponwrt_info["firmware_files"].items():
+                _download_file(
+                    f"{raw_base}/{ponwrt_commit}/{rel}",
+                    ponwrt_fw_dir / Path(str(rel)).name,
+                    str(sha256) if sha256 else None,
+                )
+            fetched["ponwrt-firmware"] = ponwrt_fw_dir
 
     return fetched
 
@@ -660,8 +714,11 @@ def sync_ponwrt_patches_and_dts(
 ) -> dict[str, Any]:
     """Sync AN7581 DTS files and build the 3-layer Zero-Fuzz patch queue from pbs05/ponwrt."""
     lock = load_upstreams(repo_root)
-    ponwrt_commit = str(lock["upstreams"]["ponwrt"]["commit"])
+    ponwrt_info = lock["upstreams"]["ponwrt"]
+    ponwrt_commit = str(ponwrt_info["commit"])
     src_root = ponwrt_dir if ponwrt_dir is not None else (repo_root / "build/sources/ponwrt")
+    if ponwrt_dir is None and not (src_root / ".git").is_dir():
+        _clone_pinned_git("ponwrt", str(ponwrt_info["url"]), ponwrt_commit, src_root)
     dts_src = src_root / "target/linux/airoha/dts"
     dts_dst = repo_root / "targets/airoha/an7581/dts"
     dts_dst.mkdir(parents=True, exist_ok=True)
@@ -927,6 +984,426 @@ def scan_patch_queue(target_patch_dir: Path) -> list[PatchLayerStatus]:
     return results
 
 
+def _parse_version_tuple(version: str) -> tuple[int, int, int, int]:
+    match = VERSION_RE.match(version.strip())
+    if match is None:
+        raise ValueError(f"Unrecognized Linux kernel version string: {version!r}")
+    major = int(match.group(1))
+    minor = int(match.group(2))
+    patch = int(match.group(3) or 0)
+    rc = int(match.group(4)) if match.group(4) is not None else 999
+    return (major, minor, patch, rc)
+
+
+def _series_of(version: str) -> str:
+    major, minor, _, _ = _parse_version_tuple(version)
+    return f"{major}.{minor}"
+
+
+def _default_tarball_url(version: str) -> str:
+    major = _parse_version_tuple(version)[0]
+    return f"https://cdn.kernel.org/pub/linux/kernel/v{major}.x/linux-{version}.tar.xz"
+
+
+def select_target_kernel_release(
+    releases_payload: dict[str, Any],
+    *,
+    channel: str = "latest-lts",
+    target_stream: str | None = None,
+    target_version: str | None = None,
+    min_series: str | None = "6.18",
+) -> dict[str, Any]:
+    """Select the target Linux release from kernel.org releases.json under policy."""
+    if channel not in VALID_KERNEL_CHANNELS:
+        raise ValueError(
+            f"Unsupported kernel_channel {channel!r}; expected one of {VALID_KERNEL_CHANNELS}"
+        )
+    raw_releases = releases_payload.get("releases")
+    if not isinstance(raw_releases, list):
+        raise ValueError("Invalid kernel.org releases payload: 'releases' list missing")
+
+    parsed_entries: list[tuple[tuple[int, int, int, int], dict[str, Any]]] = []
+    for entry in raw_releases:
+        if not isinstance(entry, dict) or bool(entry.get("eol")):
+            continue
+        ver = str(entry.get("version") or "").strip()
+        if not VERSION_RE.match(ver):
+            continue
+        parsed_entries.append((_parse_version_tuple(ver), entry))
+
+    if channel == "pinned":
+        if not target_version:
+            raise ValueError("target_version is required when channel='pinned'")
+        pinned_tuple = _parse_version_tuple(target_version)
+        matched = next(
+            (e for vt, e in parsed_entries if vt == pinned_tuple),
+            None,
+        )
+        selected_ver = str(matched["version"]) if matched else target_version
+        selected_moniker = str(matched.get("moniker", "pinned")) if matched else "pinned"
+        selected_source = (
+            str(matched.get("source")) if matched and matched.get("source")
+            else _default_tarball_url(selected_ver)
+        )
+        released_obj = matched.get("released") if matched else None
+        released_date = (
+            released_obj.get("isodate") if isinstance(released_obj, dict) else released_obj
+        )
+        ignored = sorted(
+            (
+                {"version": str(e["version"]), "moniker": str(e.get("moniker", ""))}
+                for vt, e in parsed_entries
+                if vt > pinned_tuple
+            ),
+            key=lambda item: _parse_version_tuple(item["version"]),
+            reverse=True,
+        )
+        return {
+            "channel": channel,
+            "version": selected_ver,
+            "series": _series_of(selected_ver),
+            "moniker": selected_moniker,
+            "source": selected_source,
+            "released": released_date,
+            "ignored_newer_non_lts": ignored,
+        }
+
+    if channel == "pinned-lts" and not target_stream:
+        raise ValueError("target_stream is required when channel='pinned-lts'")
+
+    allowed = CHANNEL_ALLOWED_MONIKERS[channel]
+    min_tuple = _parse_version_tuple(min_series)[:2] if min_series else None
+    candidates: list[tuple[tuple[int, int, int, int], dict[str, Any]]] = []
+    for vt, entry in parsed_entries:
+        moniker = str(entry.get("moniker") or "")
+        if moniker not in allowed:
+            continue
+        series = f"{vt[0]}.{vt[1]}"
+        if target_stream is not None:
+            if series != target_stream:
+                continue
+        elif min_tuple is not None and vt[:2] < min_tuple:
+            continue
+        candidates.append((vt, entry))
+
+    if not candidates:
+        raise ValueError(
+            f"No active kernel release matched channel={channel!r}, "
+            f"target_stream={target_stream!r}, min_series={min_series!r}"
+        )
+
+    selected_vt, selected = max(candidates, key=lambda item: item[0])
+    selected_ver = str(selected["version"])
+    released_obj = selected.get("released")
+    released_date = released_obj.get("isodate") if isinstance(released_obj, dict) else released_obj
+    ignored = sorted(
+        (
+            {"version": str(e["version"]), "moniker": str(e.get("moniker", ""))}
+            for vt, e in parsed_entries
+            if vt > selected_vt
+        ),
+        key=lambda item: _parse_version_tuple(item["version"]),
+        reverse=True,
+    )
+    return {
+        "channel": channel,
+        "version": selected_ver,
+        "series": _series_of(selected_ver),
+        "moniker": str(selected.get("moniker", "")),
+        "source": str(selected.get("source") or _default_tarball_url(selected_ver)),
+        "released": released_date,
+        "ignored_newer_non_lts": ignored,
+    }
+
+
+def fetch_kernel_releases_feed(feed_url: str = DEFAULT_RELEASES_FEED_URL) -> dict[str, Any]:
+    with urllib.request.urlopen(feed_url, timeout=30) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected JSON object from {feed_url}")
+    return data
+
+
+def fetch_kernel_tarball_sha256(version: str) -> str:
+    major = _parse_version_tuple(version)[0]
+    sums_url = f"https://cdn.kernel.org/pub/linux/kernel/v{major}.x/sha256sums.asc"
+    with urllib.request.urlopen(sums_url, timeout=30) as resp:
+        body = resp.read().decode("utf-8", errors="replace")
+    pat = re.compile(rf"^([0-9a-fA-F]{{64}})\s+linux-{re.escape(version)}\.tar\.xz$", re.MULTILINE)
+    match = pat.search(body)
+    if match is None:
+        raise ValueError(f"SHA256 entry for linux-{version}.tar.xz not found at {sums_url}")
+    return match.group(1).lower()
+
+
+def _ls_remote_head(url: str, branch: str) -> str | None:
+    res = _run(["git", "ls-remote", url, f"refs/heads/{branch}"], check=False)
+    if res.returncode != 0 or not res.stdout.strip():
+        return None
+    return res.stdout.strip().split()[0]
+
+
+def _ls_remote_latest_tag(url: str, tag_pattern: str = r"^[0-9]{8}$") -> tuple[str, str] | None:
+    res = _run(["git", "ls-remote", "--tags", url], check=False)
+    if res.returncode != 0 or not res.stdout.strip():
+        return None
+    matcher = re.compile(tag_pattern)
+    tags: dict[str, str] = {}
+    peeled: dict[str, str] = {}
+    for line in res.stdout.splitlines():
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        sha, ref = parts[0], parts[1]
+        if not ref.startswith("refs/tags/"):
+            continue
+        tag = ref.removeprefix("refs/tags/")
+        if tag.endswith("^{}"):
+            base = tag[:-3]
+            if matcher.fullmatch(base):
+                peeled[base] = sha
+        elif matcher.fullmatch(tag):
+            tags[tag] = sha
+    merged = {tag: peeled.get(tag, sha) for tag, sha in tags.items()}
+    if not merged:
+        return None
+    latest = sorted(merged.keys())[-1]
+    return latest, merged[latest]
+
+
+def check_upstream_updates(
+    repo_root: Path,
+    *,
+    channel: str | None = None,
+    target_stream: str | None = None,
+    target_version: str | None = None,
+    min_series: str | None = None,
+    releases_payload: dict[str, Any] | None = None,
+    check_git_remotes: bool = True,
+) -> dict[str, Any]:
+    """Compare locked upstreams against kernel.org under tracking_policy and git remotes."""
+    lock = load_upstreams(repo_root)
+    base_policy = dict(lock.get("tracking_policy") or {})
+    eff_channel = channel or str(base_policy.get("kernel_channel") or "latest-lts")
+    eff_stream = target_stream if target_stream is not None else base_policy.get("target_stream")
+    eff_version = (
+        target_version if target_version is not None else base_policy.get("target_version")
+    )
+    eff_min_series = (
+        min_series if min_series is not None else base_policy.get("min_kernel_series", "6.18")
+    )
+    feed_url = str(base_policy.get("releases_feed_url") or DEFAULT_RELEASES_FEED_URL)
+
+    payload = releases_payload if releases_payload is not None else fetch_kernel_releases_feed(
+        feed_url
+    )
+    selected = select_target_kernel_release(
+        payload,
+        channel=eff_channel,
+        target_stream=str(eff_stream) if eff_stream is not None else None,
+        target_version=str(eff_version) if eff_version is not None else None,
+        min_series=str(eff_min_series) if eff_min_series is not None else None,
+    )
+
+    upstreams = lock.get("upstreams", {})
+    kernel_checks: list[dict[str, Any]] = []
+    git_checks: list[dict[str, Any]] = []
+    for name, info in upstreams.items():
+        if not isinstance(info, dict) or not info.get("enabled", True):
+            continue
+        if info.get("role") == "kernel-base":
+            locked_ver = str(info.get("version") or "")
+            locked_series = str(
+                info.get("series") or (_series_of(locked_ver) if locked_ver else "")
+            )
+            sel_ver = str(selected["version"])
+            sel_series = str(selected["series"])
+            kernel_checks.append(
+                {
+                    "name": name,
+                    "locked_version": locked_ver,
+                    "locked_series": locked_series,
+                    "selected_version": sel_ver,
+                    "selected_series": sel_series,
+                    "selected_moniker": selected["moniker"],
+                    "update_available": locked_ver != sel_ver,
+                    "series_changed": bool(locked_series and locked_series != sel_series),
+                }
+            )
+        elif check_git_remotes and info.get("tracking_mode") == "release-tag":
+            locked_ver = str(info.get("version") or "")
+            locked_commit = str(info.get("commit") or locked_ver)
+            tag_info = _ls_remote_latest_tag(
+                str(info["url"]),
+                str(info.get("tag_pattern") or r"^[0-9]{8}$"),
+            )
+            if tag_info is None:
+                remote_commit = None
+                status = "unreachable"
+                remote_tag = None
+            else:
+                remote_tag, remote_sha = tag_info
+                remote_commit = f"{remote_tag}@{remote_sha}"
+                status = "up-to-date" if remote_tag == locked_ver else "update-available"
+            git_checks.append(
+                {
+                    "name": name,
+                    "branch": f"tag:{locked_ver}",
+                    "locked_commit": locked_commit,
+                    "remote_commit": remote_commit,
+                    "remote_tag": remote_tag,
+                    "status": status,
+                }
+            )
+        elif check_git_remotes and info.get("branch") and info.get("commit"):
+            locked_commit = str(info["commit"])
+            remote_commit = _ls_remote_head(str(info["url"]), str(info["branch"]))
+            if remote_commit is None:
+                status = "unreachable"
+            elif remote_commit == locked_commit:
+                status = "up-to-date"
+            else:
+                status = "update-available"
+            git_checks.append(
+                {
+                    "name": name,
+                    "branch": str(info["branch"]),
+                    "locked_commit": locked_commit,
+                    "remote_commit": remote_commit,
+                    "status": status,
+                }
+            )
+
+    return {
+        "policy": {
+            "kernel_channel": eff_channel,
+            "releases_feed_url": feed_url,
+            "min_kernel_series": eff_min_series,
+            "target_stream": eff_stream,
+            "target_version": eff_version,
+        },
+        "selected_kernel": selected,
+        "kernel_upstreams": kernel_checks,
+        "git_upstreams": git_checks,
+    }
+
+
+def configure_kernel_tracking(
+    repo_root: Path,
+    *,
+    channel: str | None = None,
+    target_stream: str | None = None,
+    clear_stream: bool = False,
+    target_version: str | None = None,
+    clear_version: bool = False,
+    min_series: str | None = None,
+    sync_lock: bool = False,
+    upstream_name: str = "linux-6.18",
+    releases_payload: dict[str, Any] | None = None,
+    sha256_override: str | None = None,
+) -> dict[str, Any]:
+    """Update tracking_policy in upstreams.lock.yaml and optionally sync the locked kernel."""
+    lock_path = repo_root / "upstreams.lock.yaml"
+    lock = load_upstreams(repo_root)
+    policy = dict(lock.get("tracking_policy") or {})
+
+    if channel is not None:
+        if channel not in VALID_KERNEL_CHANNELS:
+            raise ValueError(
+                f"Unsupported kernel_channel {channel!r}; expected one of {VALID_KERNEL_CHANNELS}"
+            )
+        policy["kernel_channel"] = channel
+    policy.setdefault("kernel_channel", "latest-lts")
+    policy.setdefault("releases_feed_url", DEFAULT_RELEASES_FEED_URL)
+    policy.setdefault("debian_channel", "stable-and-lts")
+
+    if clear_stream:
+        policy["target_stream"] = None
+    elif target_stream is not None:
+        policy["target_stream"] = target_stream
+
+    if clear_version:
+        policy["target_version"] = None
+    elif target_version is not None:
+        policy["target_version"] = target_version
+
+    if min_series is not None:
+        policy["min_kernel_series"] = min_series
+
+    eff_channel = str(policy["kernel_channel"])
+    if eff_channel == "pinned-lts" and not policy.get("target_stream"):
+        raise ValueError("target_stream is required when setting kernel_channel='pinned-lts'")
+    if eff_channel == "pinned" and not policy.get("target_version"):
+        raise ValueError("target_version is required when setting kernel_channel='pinned'")
+
+    upstreams = lock.get("upstreams", {})
+    if upstream_name not in upstreams:
+        raise KeyError(f"Unknown upstream '{upstream_name}' in {lock_path}")
+    entry = dict(upstreams[upstream_name])
+    if eff_channel in ("latest-lts", "pinned-lts"):
+        entry["channel"] = "longterm"
+    elif eff_channel == "stable":
+        entry["channel"] = "stable"
+    elif eff_channel == "mainline":
+        entry["channel"] = "mainline"
+
+    synced_kernel: dict[str, Any] | None = None
+    if sync_lock:
+        feed_url = str(policy.get("releases_feed_url") or DEFAULT_RELEASES_FEED_URL)
+        payload = releases_payload if releases_payload is not None else fetch_kernel_releases_feed(
+            feed_url
+        )
+        selected = select_target_kernel_release(
+            payload,
+            channel=eff_channel,
+            target_stream=(
+                str(policy["target_stream"]) if policy.get("target_stream") is not None else None
+            ),
+            target_version=(
+                str(policy["target_version"]) if policy.get("target_version") is not None else None
+            ),
+            min_series=(
+                str(policy["min_kernel_series"])
+                if policy.get("min_kernel_series") is not None
+                else None
+            ),
+        )
+        sel_ver = str(selected["version"])
+        sel_series = str(selected["series"])
+        tarball_sha = sha256_override or fetch_kernel_tarball_sha256(sel_ver)
+        entry["version"] = sel_ver
+        entry["series"] = sel_series
+        entry["branch"] = (
+            "master" if selected["moniker"] == "mainline" else f"linux-{sel_series}.y"
+        )
+        entry["tag_pattern"] = f"v{sel_series}.*"
+        entry["tarball_url"] = str(selected["source"])
+        entry["sha256"] = tarball_sha
+        if eff_channel == "pinned":
+            entry["channel"] = (
+                "longterm"
+                if selected["moniker"] == "longterm"
+                else str(selected["moniker"])
+            )
+        synced_kernel = {
+            **selected,
+            "sha256": tarball_sha,
+        }
+
+    upstreams[upstream_name] = entry
+    lock["tracking_policy"] = policy
+    lock["upstreams"] = upstreams
+    lock_path.write_text(
+        yaml.safe_dump(lock, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
+    return {
+        "upstream": upstream_name,
+        "tracking_policy": policy,
+        "synced_kernel": synced_kernel,
+    }
+
+
 def build_upstream_status(repo_root: Path) -> dict[str, Any]:
     lock = load_upstreams(repo_root)
     upstreams = lock.get("upstreams", {})
@@ -936,6 +1413,8 @@ def build_upstream_status(repo_root: Path) -> dict[str, Any]:
             {
                 "name": name,
                 "role": info.get("role", ""),
+                "channel": info.get("channel"),
+                "version": info.get("version"),
                 "url": info.get("url", ""),
                 "branch": info.get("branch"),
                 "commit": info.get("commit"),
@@ -959,6 +1438,7 @@ def build_upstream_status(repo_root: Path) -> dict[str, Any]:
 
     return {
         "updated_at": lock.get("updated_at"),
+        "tracking_policy": lock.get("tracking_policy", {}),
         "upstreams": entries,
         "patch_queues": patch_queues,
     }

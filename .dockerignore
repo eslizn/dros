@@ -1,0 +1,20 @@
+# Exclude build outputs, caches, and host-root rootfs staging from docker build context.
+build/
+out/
+.git/
+worktrees/
+.cache/
+.venv/
+.pytest_cache/
+.ruff_cache/
+**/__pycache__/
+*.pyc
+*.pyo
+local/
+*.itb
+*.deb
+*.squashfs
+*.cpio.xz
+*.img
+*.pem
+authorized_keys

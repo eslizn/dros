@@ -3,39 +3,72 @@ kind: UpstreamLock
 updated_at: "2026-12-28"
 
 # Authoritative lockfile for Bifrost OS upstream repositories.
-# Managed by `python3 -m bifrost_build upstream status` and scheduled CI sync workflows.
+# Managed by `python3 -m bifrost_build upstream status|check|configure` and CI sync workflows.
+tracking_policy:
+  # Kernel tracking channel (default: "latest-lts"):
+  # - "latest-lts": track the newest active Linux LTS ("longterm" moniker on kernel.org;
+  #                 automatically ignores non-LTS "stable"/"mainline" such as 7.3/7.4).
+  # - "pinned-lts": stay on a specific LTS stream (set target_stream, e.g. "6.18").
+  # - "stable":     opt-in override allowing non-LTS kernel.org "stable" releases.
+  # - "mainline":   opt-in override allowing latest mainline releases.
+  # - "pinned":     freeze at an exact version (set target_version, e.g. "6.18.67").
+  kernel_channel: latest-lts
+  releases_feed_url: https://www.kernel.org/releases.json
+  min_kernel_series: "6.18"
+  target_stream: null
+  target_version: null
+  debian_channel: stable-and-lts
+
 upstreams:
   linux-6.18:
     role: kernel-base
+    channel: longterm
+    series: "6.18"
     url: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
     branch: linux-6.18.y
     tag_pattern: "v6.18.*"
-    version: "6.18.67"
-    sha256: "5101aecb9198c8153f6915b5f5186333b8e5f01b7f19ae465f39c14dc3a0a54c"
-    tarball_url: https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.67.tar.xz
-    commit: null  # Tracked via tarball version + sha256; tag v6.18.67
+    version: "6.18.71"
+    sha256: "d11c81147c62c5e79497a5b21c53e157cc76ffca768b677f52d8433664896536"
+    tarball_url: https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.71.tar.xz
+    commit: null  # Tracked via tarball version + sha256; tag v6.18.71
     notes: "Primary production LTS kernel stream aligned with pbs05/ponwrt patches-6.18."
 
   linux-next-lts:
     role: kernel-base
+    channel: longterm
+    series: null
     url: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
-    branch: null  # Enable when the next annual Linux LTS branch is announced
-    tag_pattern: "v7.*"
+    branch: null  # Enable when kernel.org announces the next longterm LTS branch
+    tag_pattern: null
     commit: null
     enabled: false
-    notes: "Reserved forward-looking LTS slot; avoids reverse-backporting AN7581 drivers to 6.12."
+    notes: "Reserved forward-looking LTS slot; activates only when kernel.org designates a new longterm branch (never non-LTS 7.x stable/mainline unless tracking_policy is explicitly adjusted)."
+
+  openwrt:
+    role: bsp-upstream-base
+    url: https://github.com/openwrt/openwrt.git
+    branch: main
+    commit: "40216cca3332c8b60d73af2645280007caf796a6"
+    committed_at: "2026-12-28T13:51:36Z"
+    fetch_on_build: false
+    notes: "Direct upstream source of generic Linux 6.18 backports and base Airoha AN7581 SoC patches/DTS (164 shared patches and 27 shared DTS files)."
 
   ponwrt:
-    role: bsp-patches-and-dts
+    role: bsp-pon-overlay
     url: https://github.com/pbs05/ponwrt.git
+    upstream_parent: https://github.com/openwrt/openwrt.git
     branch: master
     commit: "c2dec6dfb81255ba739eec13f186573318316fb8"
     committed_at: "2026-12-22T12:32:36Z"
+    fetch_on_build: false
+    raw_base_url: https://raw.githubusercontent.com/pbs05/ponwrt
+    firmware_files:
+      package/firmware/airoha-en7581-mt7916-npu-firmware/files/en7581_MT7916_npu_data.bin: "11013d492120f406586413bad2689305f2713da2f0ebdde21feaf03fc93b0e3a"
+      package/firmware/airoha-en7581-mt7916-npu-firmware/files/en7581_MT7916_npu_rv32.bin: "d74aa2f81214fda24725529a6000bb05c22c2da6f40dfd63f0c20ef067db08af"
     extract_paths:
       - target/linux/airoha/dts
       - target/linux/airoha/patches-6.18
-      - package/firmware/airoha-en7581-mt7916-npu-firmware
-    notes: "Source of Airoha AN7581 DTS, kernel patches-6.18, and MT7916 NPU firmware recipe."
+    notes: "PON/FiberHome overlay on top of openwrt/openwrt (54 PON/NAND/WED patches + 25 xPON ONU DTS files synced on demand via sync-ponwrt; regular builds fetch only the 2 SHA256-verified MT7916 NPU blobs)."
 
   openwrt-pon-drivers:
     role: out-of-tree-kmod
@@ -55,11 +88,29 @@ upstreams:
 
   airoha-mt76:
     role: out-of-tree-kmod
-    url: https://github.com/pbs05/mt76.git
+    url: https://github.com/openwrt/mt76.git
     branch: master
-    commit: "5971819bec208570ae56cb391b5a9ee3a2d89101"
-    committed_at: "2026-12-19"
-    notes: "Pinned to the exact revision referenced by pbs05/ponwrt package/kernel/mt76/Makefile (required for AN7581 MT7916 NPU RX queue + WED offload)."
+    commit: "467ae2e3f190baf737e15e318906da0dc7d0ab91"
+    committed_at: "2026-10-08T07:49:16Z"
+    notes: "Direct official openwrt/mt76 upstream pinned to the ABI baseline verified with AN7581 WED/NPU kernel hooks; 17 AN7581 MT7916 NPU/WED patches + Linux 6.18 mac80211 compat patch live under packages/airoha-mt76-modules/patches/."
+
+  linux-firmware:
+    role: firmware-blobs
+    url: https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git
+    branch: main
+    tracking_mode: release-tag
+    tag_pattern: "^[0-9]{8}$"
+    version: "20261224"
+    commit: "6569e83cfaab540272bc7ae4a28957a00e9f8d1a"
+    committed_at: "2026-12-24"
+    plain_base_url: https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain
+    files:
+      airoha/en7581_npu_data.bin: "0e742e7bef0d8f4c1537d7c17de9b601274e42b18660dfde6deba81ac395c761"
+      airoha/en7581_npu_rv32.bin: "6e7b9cb9769398d5c0a603d758626719ee83610e0dd2a5bc0b66258e2ad1057f"
+      mediatek/mt7916_rom_patch.bin: "d74eda13fc1dbd49f5bbe46738f5a24fbfb270c97f76623a0b21e8a08a883fd4"
+      mediatek/mt7916_wa.bin: "abeeb31611d3faed6178357988fc54858ddf7f7a5eb742d41fb55e9bb6da3fdc"
+      mediatek/mt7916_wm.bin: "64d86cfa4f00f9452b4706389d648d4ce0e563ddd512cc9845ba4e4442e99cb0"
+    notes: "Upstream EN7581 NPU base firmware and MediaTek MT7916 Wi-Fi 6 blobs, tracked by official YYYYMMDD release tags."
 
   uboot-an758x:
     role: bootloader-contract
@@ -68,19 +119,3 @@ upstreams:
     commit: "4686fb7f71d7a5f22a223b854fb0e5c291b48b48"
     committed_at: "2026-12-19T11:42:25Z"
     notes: "Reference bootloader contract: mtd0=bl2(128K), mtd1=ubi{fip,ubootenv,ubootenv2,factory,fit,rootfs_data}, loadaddr=0x90000000, verifyaddr=0x94000000."
-
-  fiberhome-factory:
-    role: reference-tool
-    url: https://github.com/pbs05/fiberhome-factory.git
-    branch: main
-    commit: "066f670533b753115fc45cbe9d3e571532496009"
-    committed_at: "2026-09-25T01:41:16Z"
-    notes: "Reference tool for converting stock FiberHome factory backups into the 1 MiB UBI factory volume format."
-
-  an758x-stock2ubi:
-    role: reference-tool
-    url: https://github.com/pbs05/an758x-stock2ubi.git
-    branch: main
-    commit: "2d11f7fff7618d2c54f7750dccbcb3c8476f9850"
-    committed_at: "2026-10-16T16:28:33Z"
-    notes: "Reference installer for backing up stock flash and migrating AN758x ONUs to the UBI layout."

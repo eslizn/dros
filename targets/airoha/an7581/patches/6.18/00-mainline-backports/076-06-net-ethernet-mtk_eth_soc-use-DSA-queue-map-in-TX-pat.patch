@@ -36,7 +36,7 @@ Signed-off-by: Daniel Golle <daniel@makrotopia.org>
 diff --git a/drivers/net/ethernet/mediatek/mtk_eth_soc.c b/drivers/net/ethernet/mediatek/mtk_eth_soc.c
 --- a/drivers/net/ethernet/mediatek/mtk_eth_soc.c
 +++ b/drivers/net/ethernet/mediatek/mtk_eth_soc.c
-@@ -3824,6 +3824,7 @@ static int mtk_device_event(struct notifier_block *n, unsigned long event, void
+@@ -3830,6 +3830,7 @@ static int mtk_device_event(struct notifier_block *n, unsigned long event, void
  	struct net_device *ldev;
  	struct list_head *iter;
  	struct dsa_port *dp;
@@ -44,7 +44,7 @@ diff --git a/drivers/net/ethernet/mediatek/mtk_eth_soc.c b/drivers/net/ethernet/
  
  	if (event != NETDEV_CHANGE)
  		return NOTIFY_DONE;
-@@ -3848,13 +3849,17 @@ found:
+@@ -3854,13 +3855,17 @@ found:
  		return NOTIFY_DONE;
  
  	dp = dsa_port_from_netdev(dev);
@@ -64,7 +64,7 @@ diff --git a/drivers/net/ethernet/mediatek/mtk_eth_soc.c b/drivers/net/ethernet/
  
  	return NOTIFY_DONE;
  }
-@@ -5038,12 +5043,17 @@ static u16 mtk_select_queue(struct net_device *dev, struct sk_buff *skb,
+@@ -5044,12 +5049,17 @@ static u16 mtk_select_queue(struct net_device *dev, struct sk_buff *skb,
  			    struct net_device *sb_dev)
  {
  	struct mtk_mac *mac = netdev_priv(dev);

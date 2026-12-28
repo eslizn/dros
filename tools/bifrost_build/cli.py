@@ -12,10 +12,10 @@ from bifrost_build.fit_image import MIB, render_its
 from bifrost_build.kernel import (
     DEFAULT_ARCH,
     DEFAULT_CROSS_COMPILE,
-    DEFAULT_KERNEL_VERSION,
     build_all_kernel_artifacts,
 )
 from bifrost_build.loader import (
+    VALID_KERNEL_CHANNELS,
     build_matrix_plan,
     find_repo_root,
     load_all_boards,
@@ -26,6 +26,8 @@ from bifrost_build.qemu_verify import run_qemu_acceptance
 from bifrost_build.rootfs import build_board_image
 from bifrost_build.sync import (
     build_upstream_status,
+    check_upstream_updates,
+    configure_kernel_tracking,
     fetch_upstreams,
     sync_ponwrt_patches_and_dts,
     verify_patch_queue_clean,
@@ -110,15 +112,103 @@ def _cmd_upstream_status(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(status, indent=2))
     else:
+        policy = status.get("tracking_policy") or {}
+        print(
+            f"Tracking Policy: channel={policy.get('kernel_channel', 'latest-lts')} "
+            f"min_series={policy.get('min_kernel_series')} "
+            f"target_stream={policy.get('target_stream')} "
+            f"target_version={policy.get('target_version')}"
+        )
         print(f"Upstream Lock (updated_at={status['updated_at']}):")
         for entry in status["upstreams"]:
             state = "enabled" if entry["enabled"] else "disabled"
-            commit = entry["commit"] or "unpinned"
-            print(f"  - {entry['name']} [{state}] role={entry['role']} commit={commit}")
+            extras = []
+            if entry.get("channel"):
+                extras.append(f"channel={entry['channel']}")
+            if entry.get("version"):
+                extras.append(f"version={entry['version']}")
+            extras.append(f"commit={entry['commit'] or 'unpinned'}")
+            print(f"  - {entry['name']} [{state}] role={entry['role']} {' '.join(extras)}")
         print("Patch Queues:")
         for qpath, layers in status["patch_queues"].items():
             summary = ", ".join(f"{item['layer']}={item['patch_count']}" for item in layers)
             print(f"  - {qpath}: {summary}")
+    return 0
+
+
+def _cmd_upstream_check(args: argparse.Namespace) -> int:
+    repo_root = find_repo_root(Path(args.repo_root) if args.repo_root else None)
+    result = check_upstream_updates(
+        repo_root,
+        channel=args.channel,
+        target_stream=args.stream,
+        target_version=args.version,
+        min_series=args.min_series,
+        check_git_remotes=not args.no_git_remotes,
+    )
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        pol = result["policy"]
+        sel = result["selected_kernel"]
+        print(
+            f"Policy: channel={pol['kernel_channel']} "
+            f"min_series={pol['min_kernel_series']} "
+            f"target_stream={pol['target_stream']} "
+            f"target_version={pol['target_version']}"
+        )
+        print(
+            f"Selected kernel: {sel['version']} (series={sel['series']}, moniker={sel['moniker']})"
+        )
+        if sel["ignored_newer_non_lts"]:
+            ignored = ", ".join(
+                f"{item['version']}({item['moniker']})" for item in sel["ignored_newer_non_lts"]
+            )
+            print(f"Ignored newer non-selected releases: {ignored}")
+        for kcheck in result["kernel_upstreams"]:
+            flag = "UPDATE" if kcheck["update_available"] else "UP-TO-DATE"
+            print(
+                f"  - {kcheck['name']}: locked={kcheck['locked_version']} "
+                f"target={kcheck['selected_version']} [{flag}]"
+            )
+        for gcheck in result["git_upstreams"]:
+            print(
+                f"  - {gcheck['name']} ({gcheck['branch']}): "
+                f"locked={gcheck['locked_commit']} remote={gcheck['remote_commit']} "
+                f"[{gcheck['status']}]"
+            )
+    return 0
+
+
+def _cmd_upstream_configure(args: argparse.Namespace) -> int:
+    repo_root = find_repo_root(Path(args.repo_root) if args.repo_root else None)
+    result = configure_kernel_tracking(
+        repo_root,
+        channel=args.channel,
+        target_stream=args.stream,
+        clear_stream=args.clear_stream,
+        target_version=args.version,
+        clear_version=args.clear_version,
+        min_series=args.min_series,
+        sync_lock=args.sync_lock,
+        upstream_name=args.upstream,
+    )
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        pol = result["tracking_policy"]
+        print(
+            f"Updated tracking_policy: channel={pol.get('kernel_channel')} "
+            f"min_series={pol.get('min_kernel_series')} "
+            f"target_stream={pol.get('target_stream')} "
+            f"target_version={pol.get('target_version')}"
+        )
+        if result.get("synced_kernel"):
+            sk = result["synced_kernel"]
+            print(
+                f"Synced lock entry '{result['upstream']}': "
+                f"{sk['version']} (moniker={sk['moniker']}, sha256={sk['sha256']})"
+            )
     return 0
 
 
@@ -315,6 +405,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_ustatus = usub.add_parser("status", help="Show locked upstreams and patch counts")
     p_ustatus.add_argument("--json", action="store_true")
     p_ustatus.set_defaults(func=_cmd_upstream_status)
+    p_ucheck = usub.add_parser(
+        "check",
+        help="Check kernel.org releases.json under tracking_policy (latest-lts by default)",
+    )
+    p_ucheck.add_argument("--channel", choices=VALID_KERNEL_CHANNELS, default=None)
+    p_ucheck.add_argument("--stream", default=None)
+    p_ucheck.add_argument("--version", default=None)
+    p_ucheck.add_argument("--min-series", default=None)
+    p_ucheck.add_argument("--no-git-remotes", action="store_true")
+    p_ucheck.add_argument("--json", action="store_true")
+    p_ucheck.set_defaults(func=_cmd_upstream_check)
+    p_uconf = usub.add_parser(
+        "configure",
+        help="Adjust kernel tracking_policy in upstreams.lock.yaml (optionally syncing lock)",
+    )
+    p_uconf.add_argument("--channel", choices=VALID_KERNEL_CHANNELS, default=None)
+    p_uconf.add_argument("--stream", default=None)
+    p_uconf.add_argument("--clear-stream", action="store_true")
+    p_uconf.add_argument("--version", default=None)
+    p_uconf.add_argument("--clear-version", action="store_true")
+    p_uconf.add_argument("--min-series", default=None)
+    p_uconf.add_argument("--upstream", default="linux-6.18")
+    p_uconf.add_argument("--sync-lock", action="store_true")
+    p_uconf.add_argument("--json", action="store_true")
+    p_uconf.set_defaults(func=_cmd_upstream_configure)
     p_ufetch = usub.add_parser("fetch", help="Fetch locked upstream sources and firmware")
     p_ufetch.add_argument("--cache-dir", default=None)
     p_ufetch.add_argument("--no-firmware", action="store_true")
@@ -341,7 +456,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_build = sub.add_parser("build", help="Build kernel, packages, and FIT images")
     bld_sub = p_build.add_subparsers(dest="build_cmd", required=True)
     p_bk = bld_sub.add_parser("kernel", help="Build kernel, DTBs, OOT modules, and NPU firmware")
-    p_bk.add_argument("--kernel-version", default=DEFAULT_KERNEL_VERSION)
+    p_bk.add_argument(
+        "--kernel-version",
+        default=None,
+        help="Override locked kernel version from upstreams.lock.yaml",
+    )
     p_bk.add_argument("--kernel-stream", default="6.18")
     p_bk.add_argument("--arch", default=DEFAULT_ARCH)
     p_bk.add_argument("--cross-compile", default=DEFAULT_CROSS_COMPILE)

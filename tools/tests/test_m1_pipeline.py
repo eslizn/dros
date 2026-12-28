@@ -18,7 +18,7 @@ from bifrost_build.kernel import (
     apply_patch_queue,
     validate_dtb,
 )
-from bifrost_build.loader import load_all_boards
+from bifrost_build.loader import load_all_boards, validate_repo
 from bifrost_build.packages_deb import build_fit_ubi_upgrade_deb, build_initramfs_overlay_ubi_deb
 from bifrost_build.rootfs import (
     _load_suite_yaml,
@@ -30,6 +30,8 @@ from bifrost_build.sync import (
     _extract_header,
     _sha256_file,
     _touched_paths,
+    configure_kernel_tracking,
+    select_target_kernel_release,
     verify_patch_queue_clean,
 )
 
@@ -93,9 +95,23 @@ def test_cli_parses_all_m1_subcommands() -> None:
     assert ns.upstream_cmd == "verify-patches"
     assert ns.target == "airoha/an7581"
 
+    ns = parser.parse_args(["upstream", "check", "--channel", "latest-lts", "--no-git-remotes"])
+    assert ns.upstream_cmd == "check"
+    assert ns.channel == "latest-lts"
+    assert ns.no_git_remotes is True
+
+    ns = parser.parse_args(
+        ["upstream", "configure", "--channel", "pinned-lts", "--stream", "6.18", "--sync-lock"]
+    )
+    assert ns.upstream_cmd == "configure"
+    assert ns.channel == "pinned-lts"
+    assert ns.stream == "6.18"
+    assert ns.sync_lock is True
+
     ns = parser.parse_args(["build", "kernel", "--jobs", "2", "--force"])
     assert ns.command == "build"
     assert ns.build_cmd == "kernel"
+    assert ns.kernel_version is None
     assert ns.jobs == 2
     assert ns.force is True
 
@@ -556,3 +572,293 @@ def test_fit_sysupgrade_supports_rollback_and_udev_settle() -> None:
     assert "ubirename /dev/ubi0 fit fit.old fit.old fit" in script
     assert "udevadm settle" in script
     assert "fit-sysupgrade -n" in script
+
+
+_SAMPLE_RELEASES = {
+    "latest_stable": {"version": "7.4"},
+    "releases": [
+        {
+            "moniker": "mainline",
+            "version": "7.4",
+            "released": {"isodate": "2026-12-20"},
+            "eol": None,
+            "source": "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.4.tar.xz",
+        },
+        {
+            "moniker": "stable",
+            "version": "7.3.11",
+            "released": {"isodate": "2026-12-23"},
+            "eol": None,
+            "source": "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.11.tar.xz",
+        },
+        {
+            "moniker": "longterm",
+            "version": "6.18.71",
+            "released": {"isodate": "2026-12-23"},
+            "eol": None,
+            "source": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.71.tar.xz",
+        },
+        {
+            "moniker": "longterm",
+            "version": "6.12.123",
+            "released": {"isodate": "2026-12-19"},
+            "eol": None,
+            "source": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.123.tar.xz",
+        },
+        {
+            "moniker": "longterm",
+            "version": "6.6.166",
+            "released": {"isodate": "2026-12-19"},
+            "eol": None,
+            "source": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.6.166.tar.xz",
+        },
+    ],
+}
+
+
+def test_select_target_kernel_release_channels() -> None:
+    latest_lts = select_target_kernel_release(_SAMPLE_RELEASES, channel="latest-lts")
+    assert latest_lts["version"] == "6.18.71"
+    assert latest_lts["moniker"] == "longterm"
+    ignored_vers = [item["version"] for item in latest_lts["ignored_newer_non_lts"]]
+    assert "7.4" in ignored_vers
+    assert "7.3.11" in ignored_vers
+
+    pinned_lts = select_target_kernel_release(
+        _SAMPLE_RELEASES, channel="pinned-lts", target_stream="6.12", min_series="6.12"
+    )
+    assert pinned_lts["version"] == "6.12.123"
+
+    stable = select_target_kernel_release(_SAMPLE_RELEASES, channel="stable")
+    assert stable["version"] == "7.3.11"
+
+    mainline = select_target_kernel_release(_SAMPLE_RELEASES, channel="mainline")
+    assert mainline["version"] == "7.4"
+
+    pinned = select_target_kernel_release(
+        _SAMPLE_RELEASES, channel="pinned", target_version="6.18.67"
+    )
+    assert pinned["version"] == "6.18.67"
+
+
+def test_configure_kernel_tracking_and_validator(tmp_path: Path) -> None:
+    import shutil
+
+    import yaml
+
+    repo_copy = tmp_path / "bifrost"
+    shutil.copytree(
+        REPO_ROOT,
+        repo_copy,
+        ignore=shutil.ignore_patterns(
+            ".git", "__pycache__", "build", "out", ".pytest_cache", ".ruff_cache"
+        ),
+    )
+
+    res = configure_kernel_tracking(
+        repo_copy,
+        channel="latest-lts",
+        sync_lock=True,
+        releases_payload=_SAMPLE_RELEASES,
+        sha256_override="a" * 64,
+    )
+    assert res["synced_kernel"]["version"] == "6.18.71"
+    assert validate_repo(repo_copy) == []
+
+    # Reject non-longterm kernel-base while latest-lts policy is active.
+    lock_path = repo_copy / "upstreams.lock.yaml"
+    lock_data = yaml.safe_load(lock_path.read_text(encoding="utf-8"))
+    lock_data["upstreams"]["linux-6.18"]["channel"] = "mainline"
+    lock_path.write_text(yaml.safe_dump(lock_data, sort_keys=False), encoding="utf-8")
+    errors = validate_repo(repo_copy)
+    assert any("channel: longterm" in err for err in errors)
+
+
+def test_linux_firmware_locked_with_sha256_in_upstreams(tmp_path: Path) -> None:
+    import re
+
+    from bifrost_build.loader import load_upstreams
+    from bifrost_build.sync import LINUX_FIRMWARE_FILES, fetch_upstreams
+
+    lock = load_upstreams(REPO_ROOT)
+    fw = lock["upstreams"]["linux-firmware"]
+    assert fw["version"] == "20261224"
+    commit = fw["commit"]
+    assert isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit)
+    files_map = fw["files"]
+    assert set(LINUX_FIRMWARE_FILES).issubset(files_map.keys())
+    for digest in files_map.values():
+        assert isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
+
+    dl_calls: list[tuple[str, Path, str | None]] = []
+
+    def fake_download(url: str, dest: Path, expected_sha256: str | None = None) -> Path:
+        dl_calls.append((url, dest, expected_sha256))
+        return dest
+
+    def fake_clone(name: str, url: str, rev: str, dest: Path) -> Path:
+        return dest
+
+    with (
+        patch("bifrost_build.sync._download_file", side_effect=fake_download),
+        patch("bifrost_build.sync._clone_pinned_git", side_effect=fake_clone),
+    ):
+        fetch_upstreams(REPO_ROOT, cache_dir=tmp_path, include_firmware=True)
+
+    fw_calls = [call for call in dl_calls if "linux-firmware" in call[0]]
+    assert len(fw_calls) == len(files_map)
+    for url, dest, sha in fw_calls:
+        rel = dest.relative_to(tmp_path / "linux-firmware").as_posix()
+        assert url.endswith(f"/{rel}?id={commit}")
+        assert sha == files_map[rel]
+
+
+def test_docker_environment_files_and_root_nosudo_detection(tmp_path: Path) -> None:
+    import os
+    import shutil
+    import stat
+
+    from bifrost_build.fit_image import FitPackResult
+    from bifrost_build.rootfs import build_board_image
+
+    for rel in ("Dockerfile", ".dockerignore", "docker/entrypoint.sh", "tools/docker-build.sh"):
+        assert (REPO_ROOT / rel).is_file(), f"Missing {rel}"
+
+    for rel in ("docker/entrypoint.sh", "tools/docker-build.sh"):
+        mode = (REPO_ROOT / rel).stat().st_mode
+        assert bool(mode & stat.S_IXUSR), f"Expected {rel} to be executable"
+
+    repo_copy = tmp_path / "repo"
+    shutil.copytree(
+        REPO_ROOT,
+        repo_copy,
+        ignore=shutil.ignore_patterns(
+            ".git", "__pycache__", "build", "out", ".pytest_cache", ".ruff_cache"
+        ),
+    )
+    k_art = tmp_path / "k_art"
+    k_debs = tmp_path / "k_debs"
+    u_debs = tmp_path / "u_debs"
+    out_dir = tmp_path / "out"
+    for d in (k_art, k_debs, u_debs, out_dir):
+        d.mkdir()
+    (k_art / "Image").write_bytes(b"img")
+    (k_art / "Image.gz").write_bytes(b"gz")
+    (k_art / "an7581-fiberhome-hg5382a.dtb").write_bytes(b"dtb")
+
+    recorded_cmds: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        recorded_cmds.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    fake_fit = FitPackResult(
+        output_path=out_dir / "test.itb",
+        fit_bytes=1024,
+        raw_kernel_bytes=2048,
+        rootfs_offset=4096,
+        rootfs_size=4096,
+        components={},
+        its_path=tmp_path / "board.its",
+    )
+
+    with (
+        patch("bifrost_build.rootfs.os.geteuid", return_value=0),
+        patch("bifrost_build.rootfs.os.getuid", return_value=0),
+        patch("bifrost_build.rootfs.os.getgid", return_value=0),
+        patch(
+            "bifrost_build.rootfs.select_board_packages",
+            return_value=(["systemd"], [], "6.18.71-bifrost-an7581"),
+        ),
+        patch("bifrost_build.rootfs._recompress_initramfs_xz"),
+        patch("bifrost_build.rootfs.pack_fit_image", return_value=fake_fit),
+        patch("bifrost_build.rootfs.subprocess.run", side_effect=fake_run),
+    ):
+        build_board_image(
+            repo_copy,
+            "fiberhome_hg5382a",
+            "trixie",
+            kernel_artifacts_dir=k_art,
+            kernel_deb_dir=k_debs,
+            userspace_deb_dir=u_debs,
+            out_dir=out_dir,
+            use_sudo=True,
+        )
+
+    assert recorded_cmds, "Expected subprocess commands to run"
+    for cmd in recorded_cmds:
+        assert os.path.basename(cmd[0]) != "sudo", f"Unexpected sudo call as root: {cmd}"
+
+
+def test_direct_upstreams_internalized_tools_and_release_tag_check(tmp_path: Path) -> None:
+    import re
+
+    from bifrost_build.loader import load_upstreams
+    from bifrost_build.sync import check_upstream_updates, fetch_upstreams
+
+    lock = load_upstreams(REPO_ROOT)
+    ups = lock["upstreams"]
+    assert ups["linux-6.18"]["version"] == "6.18.71"
+    assert ups["airoha-mt76"]["url"] == "https://github.com/openwrt/mt76.git"
+    assert ups["airoha-mt76"]["commit"] == "467ae2e3f190baf737e15e318906da0dc7d0ab91"
+    assert "openwrt" in ups
+    assert "fiberhome-factory" not in ups
+    assert "an758x-stock2ubi" not in ups
+    assert ups["linux-firmware"]["tracking_mode"] == "release-tag"
+
+    for script in ("tdma_length_guard.py", "pipeline_order.py", "tdma_enqueue_lock.py"):
+        assert (REPO_ROOT / "packages" / "airoha-npu-firmware" / "tools" / script).is_file()
+
+    mt76_patches = sorted(
+        p.name for p in (REPO_ROOT / "packages" / "airoha-mt76-modules" / "patches").glob("*.patch")
+    )
+    assert len(mt76_patches) == 18
+    assert mt76_patches[0].startswith("0101-")
+    assert mt76_patches[-2].startswith("0117-")
+    assert mt76_patches[-1] == "0200-linux-6.18-mac80211-compat.patch"
+
+    cloned: list[str] = []
+    downloaded: list[tuple[str, Path, str | None]] = []
+
+    def fake_clone(name: str, url: str, rev: str, dest: Path) -> Path:
+        cloned.append(name)
+        return dest
+
+    def fake_dl(url: str, dest: Path, expected_sha256: str | None = None) -> Path:
+        downloaded.append((url, dest, expected_sha256))
+        return dest
+
+    with (
+        patch("bifrost_build.sync._clone_pinned_git", side_effect=fake_clone),
+        patch("bifrost_build.sync._download_file", side_effect=fake_dl),
+    ):
+        fetch_upstreams(REPO_ROOT, cache_dir=tmp_path, include_firmware=True)
+
+    assert "ponwrt" not in cloned
+    assert set(cloned) == {"openwrt-pon-drivers", "openwrt-pon-userspace", "airoha-mt76"}
+    ponwrt_fw_calls = [c for c in downloaded if c[1].parent.name == "ponwrt-firmware"]
+    assert len(ponwrt_fw_calls) == 2
+    for url, _dest, sha in ponwrt_fw_calls:
+        assert "raw.githubusercontent.com/pbs05/ponwrt/" in url
+        assert isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha)
+
+    with (
+        patch("bifrost_build.sync._ls_remote_head", return_value="deadbeef"),
+        patch(
+            "bifrost_build.sync._ls_remote_latest_tag",
+            return_value=("20261224", "6569e83cfaab540272bc7ae4a28957a00e9f8d1a"),
+        ),
+    ):
+        chk = check_upstream_updates(
+            REPO_ROOT,
+            releases_payload=_SAMPLE_RELEASES,
+            check_git_remotes=True,
+        )
+    fw_entries = [g for g in chk["git_upstreams"] if g["name"] == "linux-firmware"]
+    assert len(fw_entries) == 1
+    assert fw_entries[0]["status"] == "up-to-date"
+    assert fw_entries[0]["remote_tag"] == "20261224"
+    assert chk["kernel_upstreams"][0]["update_available"] is False
+
+
+

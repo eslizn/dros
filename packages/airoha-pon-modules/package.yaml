@@ -1,11 +1,11 @@
 apiVersion: bifrost.io/v1alpha1
 kind: Package
 name: airoha-pon-modules
-version: "6.18.67-1"
+version: "6.18.71-1"
 arch: arm64
 upstream: openwrt-pon-drivers
 depends:
-  - linux-image-6.18.67-bifrost-an7581
+  - linux-image-6.18.71-bifrost-an7581
 description: "Out-of-tree Airoha AN7581 xPON MAC and optical frontend kernel modules (airoha-pon-frontend-core, airoha-en7572, airoha-paged-bosa, airoha-xpon) plus EN7572 firmware."
 build_order:
   - airoha-pon-frontends/src

@@ -65,12 +65,13 @@ def _deb_package_name(deb_path: Path) -> str:
 
 
 def _detect_kernel_deb(kernel_deb_dir: Path, kernel_stream: str) -> tuple[Path, str]:
-    candidates = sorted(kernel_deb_dir.glob(f"linux-image-{kernel_stream}.*.deb"))
+    candidates = list(kernel_deb_dir.glob(f"linux-image-{kernel_stream}.*.deb"))
     if not candidates:
-        candidates = sorted(kernel_deb_dir.glob("linux-image-*.deb"))
+        candidates = list(kernel_deb_dir.glob("linux-image-*.deb"))
     if not candidates:
         raise FileNotFoundError(f"No linux-image-*.deb found in {kernel_deb_dir}")
-    deb = candidates[0]
+    candidates.sort(key=lambda p: tuple(int(n) for n in re.findall(r"\d+", p.name)))
+    deb = candidates[-1]
     pkg_name = _deb_package_name(deb)
     prefix = "linux-image-"
     if not pkg_name.startswith(prefix):
@@ -455,7 +456,8 @@ def build_board_image(
     squashfs_path = work_dir / "rootfs.squashfs"
     customize_script = work_dir / "customize.sh"
 
-    prefix = ["sudo"] if use_sudo else []
+    need_sudo = use_sudo and os.geteuid() != 0
+    prefix = ["sudo"] if need_sudo else []
     if work_dir.exists():
         subprocess.run([*prefix, "rm", "-rf", str(work_dir)], check=True)
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -501,7 +503,7 @@ def build_board_image(
     cmd.extend([codename, str(rootfs_dir), *mirror_lines])
     subprocess.run(cmd, check=True)
 
-    if use_sudo:
+    if need_sudo:
         owner = f"{os.getuid()}:{os.getgid()}"
         subprocess.run(["sudo", "chown", owner, str(initramfs_path)], check=True)
     _recompress_initramfs_xz(initramfs_path, use_sudo=False)
@@ -524,7 +526,7 @@ def build_board_image(
         ],
         check=True,
     )
-    if use_sudo:
+    if need_sudo:
         owner = f"{os.getuid()}:{os.getgid()}"
         subprocess.run(
             ["sudo", "chown", owner, str(squashfs_path), str(initramfs_path)],

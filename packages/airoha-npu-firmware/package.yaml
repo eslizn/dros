@@ -20,6 +20,7 @@ variants:
   - name: airoha-en7581-mt7916-npu-firmware
     version: "20261228-5"
     upstream: ponwrt
+    hardening_tools_dir: tools
     hardening_passes:
       - tdma_length_guard.py
       - pipeline_order.py

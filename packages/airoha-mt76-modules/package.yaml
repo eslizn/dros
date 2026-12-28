@@ -1,12 +1,12 @@
 apiVersion: bifrost.io/v1alpha1
 kind: Package
 name: airoha-mt76-modules
-version: "6.18.67-1"
+version: "6.18.71-1"
 arch: arm64
 upstream: airoha-mt76
 depends:
-  - linux-image-6.18.67-bifrost-an7581
-description: "Out-of-tree pbs05/mt76 driver modules (mt76, mt76-connac-lib, mt7915e) built with AN7581 NPU and WED offload support, installed into updates/airoha-mt76/ to override mainline modules."
+  - linux-image-6.18.71-bifrost-an7581
+description: "Out-of-tree openwrt/mt76 driver modules (mt76, mt76-connac-lib, mt7915e) with Bifrost AN7581 NPU and WED offload patch queue, installed into updates/airoha-mt76/ to override mainline modules."
 install_subdir: updates/airoha-mt76
 kbuild_config:
   CONFIG_MT76_CORE: m

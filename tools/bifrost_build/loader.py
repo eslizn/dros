@@ -18,6 +18,7 @@ from bifrost_build.models import (
 )
 
 FORBIDDEN_CUSTOM_PATHS = ("/etc/bifrost", "/etc/config/", "/etc/board.json")
+VALID_KERNEL_CHANNELS = ("latest-lts", "pinned-lts", "stable", "mainline", "pinned")
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
@@ -272,6 +273,37 @@ def validate_repo(repo_root: Path) -> list[str]:
         errors.append(
             f"gates.max_fit_size_mib ({matrix.gates.max_fit_size_mib}) must be < 64 MiB"
         )
+
+    policy = upstreams.get("tracking_policy")
+    if not isinstance(policy, dict):
+        errors.append("upstreams.lock.yaml missing required tracking_policy mapping")
+    else:
+        channel = str(policy.get("kernel_channel") or "")
+        if channel not in VALID_KERNEL_CHANNELS:
+            errors.append(
+                f"tracking_policy.kernel_channel ({channel!r}) must be one of "
+                f"{', '.join(VALID_KERNEL_CHANNELS)}"
+            )
+        if channel == "pinned-lts" and not policy.get("target_stream"):
+            errors.append(
+                "tracking_policy.target_stream is required when kernel_channel is 'pinned-lts'"
+            )
+        if channel == "pinned" and not policy.get("target_version"):
+            errors.append(
+                "tracking_policy.target_version is required when kernel_channel is 'pinned'"
+            )
+        if channel in ("latest-lts", "pinned-lts"):
+            for up_name, up_info in upstream_map.items():
+                if (
+                    isinstance(up_info, dict)
+                    and up_info.get("role") == "kernel-base"
+                    and up_info.get("enabled", True)
+                    and up_info.get("channel") != "longterm"
+                ):
+                    errors.append(
+                        f"Kernel upstream '{up_name}' must declare channel: longterm "
+                        f"when tracking_policy.kernel_channel is '{channel}'"
+                    )
 
     for stream in matrix.kernel_streams:
         if stream.upstream not in upstream_map:

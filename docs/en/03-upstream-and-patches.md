@@ -22,18 +22,43 @@ Next Annual LTS     | [Tier-2 Slot: enabled=false]  | [Tier-2 Slot: enabled=fals
 
 ---
 
-## 2. Upstream Baseline Locking & Out-of-Tree `.deb` Packaging
+## 2. Upstream Baseline Locking, Tracking Policy & Out-of-Tree `.deb` Packaging
 
-All external repositories are pinned in `upstreams.lock.yaml`:
+All external repositories are pinned in `upstreams.lock.yaml`, governed by a top-level `tracking_policy` (**default `latest-lts`: follows only the newest active Linux LTS and ignores non-LTS `stable`/`mainline` releases**, while remaining adjustable):
+
+| `tracking_policy.kernel_channel` | Behavior | When to Use |
+| :--- | :--- | :--- |
+| **`latest-lts` (default)** | Filters `kernel.org/releases.json` strictly to non-EOL `moniker: "longterm"` releases (e.g. skips `7.4` `mainline` / `7.3.11` `stable` and selects `6.18.71`) | Recommended production default |
+| `pinned-lts` | Stays on a chosen LTS series (with `target_stream`, e.g. `"6.18"`) | Defer cross-series upgrades during release freeze |
+| `stable` | Opt-in override allowing non-LTS `kernel.org` `stable` releases | Testing newer driver features |
+| `mainline` | Opt-in override allowing latest mainline releases | Early hardware bring-up |
+| `pinned` | Freezes to an exact version (with `target_version`, e.g. `"6.18.67"`) | Reproducing issues or locked builds |
+
+Common commands:
+```bash
+# Check kernel.org and pbs05/* remotes under current policy (latest-lts by default)
+PYTHONPATH=tools python3 -m bifrost_build upstream check
+
+# Preview another channel temporarily without modifying the lockfile
+PYTHONPATH=tools python3 -m bifrost_build upstream check --channel stable --no-git-remotes
+
+# Adjust tracking policy (add --sync-lock to update version/tarball_url/sha256)
+PYTHONPATH=tools python3 -m bifrost_build upstream configure --channel pinned-lts --stream 6.18
+PYTHONPATH=tools python3 -m bifrost_build upstream configure --channel latest-lts --clear-stream --sync-lock
+```
+
+> `validate` enforces that whenever `kernel_channel` is `latest-lts` or `pinned-lts`, every enabled `kernel-base` upstream must declare `channel: longterm`.
 
 | ID | Upstream Source | Role & Artifacts |
 | :--- | :--- | :--- |
-| `linux-6.18` | `git.kernel.org/.../stable/linux.git` (`linux-6.18.y`) | Primary LTS kernel; `make bindeb-pkg` produces `linux-image-*.deb` |
-| `linux-next-lts` | `git.kernel.org/.../stable/linux.git` | Reserved slot for the next annual LTS kernel |
-| `ponwrt` | `pbs05/ponwrt` | Source of `target/linux/airoha/dts`, `patches-6.18`, and MT7916 NPU firmware patches |
+| `linux-6.18` | `git.kernel.org/.../stable/linux.git` (`linux-6.18.y`, pinned `6.18.71`) | Primary LTS kernel; `make bindeb-pkg` produces `linux-image-*.deb` |
+| `linux-next-lts` | `git.kernel.org/.../stable/linux.git` | Reserved slot for the next `kernel.org` `longterm` LTS branch |
+| `openwrt` | `openwrt/openwrt` (`main` @ `40216cca3332`) | Direct upstream for generic 6.18 backports and base AN7581 patches/DTS (164 shared patches + 27 shared DTS; reference only) |
+| `ponwrt` | `pbs05/ponwrt` (`master` @ `c2dec6dfb812`) | PON/FiberHome overlay on top of `openwrt/openwrt` (cloned on demand by `sync-ponwrt`; regular builds fetch only the 2 SHA256-verified MT7916 NPU blobs, with the 3 hardening scripts internalized under `packages/airoha-npu-firmware/tools/`) |
 | `openwrt-pon-drivers` | `pbs05/openwrt-pon-drivers` | Builds `airoha-pon-modules-<kver>.deb` (`airoha-xpon` + `paged-bosa`/`en7572`) |
-| `airoha-mt76` | `pbs05/mt76` | Builds `airoha-mt76-modules-<kver>.deb` installed under `/lib/modules/<kver>/updates/` to override mainline `mt7915e` with AN7581 NPU RX/WED support |
+| `airoha-mt76` | `openwrt/mt76` (`467ae2e3f190`) + 18 local patches | Tracks official `openwrt/mt76` directly with `packages/airoha-mt76-modules/patches/` (17 AN7581 MT7916 NPU/WED patches + Linux 6.18 compat patch) installed under `/lib/modules/<kver>/updates/` |
 | `openwrt-pon-userspace` | `pbs05/openwrt-pon-userspace` | Cross-compiles Rust `airoha-pond`/`ponctl` with a 5-line `--config` patch reading `/etc/pon/pon.conf` |
+| `linux-firmware` | `git.kernel.org/.../firmware/linux-firmware.git` (`release-tag`: `20261224`) | Tracked by official `YYYYMMDD` tags; provides SHA256-verified EN7581 NPU base firmware and MT7916 Wi-Fi 6 blobs |
 | `uboot-an758x` | `pbs05/uboot-an758x` | Bootloader and UBI layout contract reference (not rebuilt by main pipeline) |
 
 > **Symbol dependency**: `airoha-xpon` consumes exported symbols from `airoha-pon-frontends` via `KBUILD_EXTRA_SYMBOLS`, so `airoha-pon-frontends` is built first and packaged together into `airoha-pon-modules-<kver>.deb`.
@@ -60,7 +85,7 @@ targets/airoha/an7581/patches/6.18/
 
 ## 4. Automated Upstream Tracking & Rebasing (`bifrost_build.sync`)
 
-1. **Check**: Scheduled weekly via `.github/workflows/upstream-sync.yml` or invoked locally with `python3 -m bifrost_build upstream status`, comparing `upstreams.lock.yaml` against upstream `kernel.org` and `pbs05/*` heads.
+1. **Check**: Scheduled weekly via `.github/workflows/upstream-sync.yml` or invoked locally with `python3 -m bifrost_build upstream check`, comparing `upstreams.lock.yaml` against `kernel.org/releases.json` (filtering to `longterm` by default under `tracking_policy`) and upstream `pbs05/*` heads.
 2. **Import & Sanitize**: Pulls AN7581-relevant files from `dts/` and `patches-6.18/` (filtering unrelated SoCs and OpenWrt glue such as `fitblk` / `mtk_bmt`) and stamps `X-Upstream-Commit:` and `X-Upstream-Source:` headers.
 3. **Isolated Rebase & Deduplication**: Applies `00 -> 10 -> 20` in a clean `git worktree` against a new point release:
    - Patches matching `git apply --reverse --check` (already absorbed upstream) are flagged and pruned.
@@ -84,7 +109,9 @@ targets/airoha/an7581/patches/6.18/
      packages/airoha-pon-userspace/libexec/pon-line-init \
      packages/fit-ubi-upgrade/sbin/fit-sysupgrade \
      features/wifi-mt7916-wed/rootfs/usr/libexec/nft-flowtable-wlan-hook \
-     tools/hw-probe/extract-voip-hw.sh
+     tools/hw-probe/extract-voip-hw.sh \
+     docker/entrypoint.sh \
+     tools/docker-build.sh
    ```
 2. **Gate 2 — Kernel & driver compilation**: Cross-compiles `linux-image-*.deb` (`arm64`), validates DTBs, and builds out-of-tree `openwrt-pon-drivers` and `pbs05/mt76` modules.
 3. **Gate 3 — Package integrity & dual memory gates**: Verifies empty `dpkg --audit` inside `mmdebstrap` and enforces **`.itb <= 58 MiB`** and **raw `Image <= 36 MiB`** via `verify_image_gates()`.

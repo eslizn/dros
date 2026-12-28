@@ -42,6 +42,7 @@ u-boot> bootm 0x81800000
 Submitted-by: Daniel Danzberger <daniel@dd-wrt.com>
 
 ---
+diff --git a/drivers/mtd/nand/spi/Makefile b/drivers/mtd/nand/spi/Makefile
 --- a/drivers/mtd/nand/spi/Makefile
 +++ b/drivers/mtd/nand/spi/Makefile
 @@ -1,5 +1,5 @@
@@ -52,9 +53,10 @@ Submitted-by: Daniel Danzberger <daniel@dd-wrt.com>
 +spinand-objs += alliancememory.o ato.o esmt.o etron.o fmsh.o foresee.o gigadevice.o heyangtek.o
 +spinand-objs += macronix.o micron.o paragon.o skyhigh.o toshiba.o winbond.o xtx.o
  obj-$(CONFIG_MTD_SPI_NAND) += spinand.o
+diff --git a/drivers/mtd/nand/spi/core.c b/drivers/mtd/nand/spi/core.c
 --- a/drivers/mtd/nand/spi/core.c
 +++ b/drivers/mtd/nand/spi/core.c
-@@ -1247,6 +1247,7 @@ static const struct spinand_manufacturer
+@@ -1249,6 +1249,7 @@ static const struct spinand_manufacturer *spinand_manufacturers[] = {
  	&ato_spinand_manufacturer,
  	&esmt_8c_spinand_manufacturer,
  	&esmt_c8_spinand_manufacturer,
@@ -62,6 +64,8 @@ Submitted-by: Daniel Danzberger <daniel@dd-wrt.com>
  	&fmsh_spinand_manufacturer,
  	&foresee_spinand_manufacturer,
  	&gigadevice_spinand_manufacturer,
+diff --git a/drivers/mtd/nand/spi/etron.c b/drivers/mtd/nand/spi/etron.c
+new file mode 100644
 --- /dev/null
 +++ b/drivers/mtd/nand/spi/etron.c
 @@ -0,0 +1,98 @@
@@ -163,9 +167,10 @@ Submitted-by: Daniel Danzberger <daniel@dd-wrt.com>
 +	.nchips = ARRAY_SIZE(etron_spinand_table),
 +	.ops = &etron_spinand_manuf_ops,
 +};
+diff --git a/include/linux/mtd/spinand.h b/include/linux/mtd/spinand.h
 --- a/include/linux/mtd/spinand.h
 +++ b/include/linux/mtd/spinand.h
-@@ -362,6 +362,7 @@ extern const struct spinand_manufacturer
+@@ -362,6 +362,7 @@ extern const struct spinand_manufacturer alliancememory_spinand_manufacturer;
  extern const struct spinand_manufacturer ato_spinand_manufacturer;
  extern const struct spinand_manufacturer esmt_8c_spinand_manufacturer;
  extern const struct spinand_manufacturer esmt_c8_spinand_manufacturer;
