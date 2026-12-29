@@ -12,6 +12,9 @@ on:
         type: boolean
         default: false
 
+permissions:
+  contents: read
+
 jobs:
   validate:
     name: Gate 1 - Config, Lint & Tests
@@ -103,6 +106,12 @@ jobs:
             kmod cpio xz-utils zstd device-tree-compiler u-boot-tools \
             dpkg-dev fakeroot rsync
           python3 -m pip install "PyYAML>=6.0"
+
+      - name: Cache locked upstream sources
+        uses: actions/cache@v4
+        with:
+          path: build/sources
+          key: dros-sources-${{ hashFiles('upstreams.lock.yaml') }}
 
       - name: Fetch locked upstream sources and firmware
         run: PYTHONPATH=tools python3 -m dros_build upstream fetch

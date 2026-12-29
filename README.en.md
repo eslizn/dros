@@ -136,6 +136,23 @@ PYTHONPATH=tools python3 -m dros_build verify qemu \
 
 </details>
 
+### Automated Releases (GitHub Releases)
+
+Push a `v*` SemVer tag or run [`.github/workflows/release.yml`](.github/workflows/release.yml) manually to execute **Gate 1–4 full-matrix builds and QEMU verification**, publishing a GitHub Release with all 6 `.itb` images, `dros-debs-<tag>-arm64.tar.gz`, `release-manifest.json`, and `SHA256SUMS`:
+
+```bash
+# Formal release (vX.Y.Z) or pre-release (vX.Y.Z-rc1)
+git tag v0.1.0 && git push origin v0.1.0
+
+# Assemble and verify release artifacts locally (same logic as CI publish-release)
+PYTHONPATH=tools python3 -m dros_build release prepare \
+  --tag v0.1.0 --images-dir out \
+  --kernel-deb-dir build/debs/kernel \
+  --userspace-deb-dir build/debs/userspace \
+  --out-dir release-out
+(cd release-out && sha256sum -c SHA256SUMS)
+```
+
 ---
 
 ## Onboarding New Devices

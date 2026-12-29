@@ -129,3 +129,19 @@ Run the host probe script against an unpacked stock FiberHome firmware tree or `
 ```
 
 See [05-voip-fxs-roadmap.md](05-voip-fxs-roadmap.md) for the VoIP bring-up roadmap.
+
+---
+
+## 6. Release Pipeline & Artifact Verification (Tag / Manual)
+
+Releases are built and published by the dedicated [`.github/workflows/release.yml`](../../.github/workflows/release.yml) workflow (least-privilege `contents: read` globally, with `contents: write` scoped strictly to the final publish job):
+
+- **Tag trigger (`v*`)**: `vX.Y.Z` publishes a formal **Release**; hyphenated tags (e.g., `v0.1.0-rc1`) publish as a **Pre-release**. All 6 matrix `.itb` images (`3` boards × `trixie` / `bookworm`) must pass Gate 4 QEMU `nandsim` verification before publishing.
+- **Manual trigger (`workflow_dispatch`)**: Defaults to **Draft** (`prerelease`, `release`, and `artifacts-only` are selectable), supports comma-separated `boards` / `suites` filters and a manual-only `skip_qemu` override, and updates existing releases idempotently on rerun (`--clobber`).
+- **Release assets & checksum check**: Includes all `.itb` images, `dros-debs-<tag>-arm64.tar.gz` (reproducible tarball of self-built kernel and userspace `.deb` packages), `release-manifest.json`, and `SHA256SUMS`. Verify downloads with:
+  ```sh
+  sha256sum -c SHA256SUMS
+  ```
+- **Local bundle assembly**: Run `PYTHONPATH=tools python3 -m dros_build release prepare --tag <tag> --images-dir out --kernel-deb-dir build/debs/kernel --userspace-deb-dir build/debs/userspace --out-dir release-out` (add `--allow-partial` if you only built a subset of boards).
+- **Private repo note**: If GitHub Actions jobs fail immediately with zero steps on a private repo, check Actions permissions/billing quota under repository Settings or attach a self-hosted runner.
+

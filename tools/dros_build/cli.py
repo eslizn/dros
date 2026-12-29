@@ -24,6 +24,12 @@ from dros_build.loader import (
 )
 from dros_build.packages_deb import build_userspace_packages
 from dros_build.qemu_verify import run_qemu_acceptance
+from dros_build.release import (
+    VALID_PUBLISH_MODES,
+    filter_matrix_plan,
+    prepare_release_bundle,
+    resolve_release_policy,
+)
 from dros_build.rootfs import build_board_image
 from dros_build.sync import (
     build_upstream_status,
@@ -360,6 +366,59 @@ def _cmd_verify_qemu(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_release_plan(args: argparse.Namespace) -> int:
+    repo_root = find_repo_root(Path(args.repo_root) if args.repo_root else None)
+    policy = resolve_release_policy(
+        event_name=args.event,
+        tag=args.tag,
+        publish_mode=args.publish_mode,
+        skip_qemu=args.skip_qemu,
+    )
+    filtered = filter_matrix_plan(
+        build_matrix_plan(repo_root),
+        boards_csv="" if args.event == "push" else args.boards,
+        suites_csv="" if args.event == "push" else args.suites,
+    )
+    payload = {**policy, **filtered}
+    if args.json:
+        print(json.dumps(payload, indent=2, default=_json_default))
+    else:
+        print(
+            f"Release plan: tag={payload['tag']} mode={payload['publish_mode']} "
+            f"publish={payload['should_publish']} draft={payload['is_draft']} "
+            f"prerelease={payload['is_prerelease']} qemu={payload['run_qemu']} "
+            f"kernels={len(payload['kernel_jobs'])} images={len(payload['image_jobs'])}"
+        )
+    return 0
+
+
+def _cmd_release_prepare(args: argparse.Namespace) -> int:
+    repo_root = find_repo_root(Path(args.repo_root) if args.repo_root else None)
+    result = prepare_release_bundle(
+        repo_root,
+        tag=args.tag,
+        images_dir=Path(args.images_dir),
+        kernel_deb_dir=Path(args.kernel_deb_dir) if args.kernel_deb_dir else None,
+        userspace_deb_dir=Path(args.userspace_deb_dir) if args.userspace_deb_dir else None,
+        out_dir=Path(args.out_dir),
+        commit_sha=args.commit_sha,
+        qemu_verified=not args.no_qemu_verified,
+        boards_csv=args.boards,
+        suites_csv=args.suites,
+        require_complete_matrix=not args.allow_partial,
+    )
+    if args.json:
+        print(json.dumps(result, indent=2, default=_json_default))
+    else:
+        print(f"OK: prepared release bundle for {result['tag']} at {result['out_dir']}")
+        print(f"  images: {len(result['images'])}")
+        if result["debs_archive"]:
+            print(f"  debs: {result['debs_archive']['filename']}")
+        print(f"  checksums: {result['sha256sums_path']}")
+        print(f"  notes: {result['notes_path']}")
+    return 0
+
+
 def _cmd_fit_render(args: argparse.Namespace) -> int:
     repo_root = find_repo_root(Path(args.repo_root) if args.repo_root else None)
     boards = load_all_boards(repo_root)
@@ -507,6 +566,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_vqemu.add_argument("--work-dir", default=None)
     p_vqemu.add_argument("--json", action="store_true")
     p_vqemu.set_defaults(func=_cmd_verify_qemu)
+
+    p_rel = sub.add_parser("release", help="Plan and assemble GitHub Release bundles")
+    rsub = p_rel.add_subparsers(dest="release_cmd", required=True)
+    p_rplan = rsub.add_parser(
+        "plan", help="Resolve release policy and filtered build matrix for CI"
+    )
+    p_rplan.add_argument("--event", choices=("push", "workflow_dispatch"), required=True)
+    p_rplan.add_argument("--tag", required=True)
+    p_rplan.add_argument("--publish-mode", choices=VALID_PUBLISH_MODES, default="draft")
+    p_rplan.add_argument("--boards", default="")
+    p_rplan.add_argument("--suites", default="")
+    p_rplan.add_argument("--skip-qemu", action="store_true")
+    p_rplan.add_argument("--json", action="store_true")
+    p_rplan.set_defaults(func=_cmd_release_plan)
+
+    p_rprep = rsub.add_parser(
+        "prepare",
+        help="Assemble FIT images, reproducible .deb tarball, manifest, SHA256SUMS, and notes",
+    )
+    p_rprep.add_argument("--tag", required=True)
+    p_rprep.add_argument("--images-dir", required=True)
+    p_rprep.add_argument("--kernel-deb-dir", default=None)
+    p_rprep.add_argument("--userspace-deb-dir", default=None)
+    p_rprep.add_argument("--out-dir", required=True)
+    p_rprep.add_argument("--commit-sha", default=None)
+    p_rprep.add_argument("--no-qemu-verified", action="store_true")
+    p_rprep.add_argument("--boards", default="")
+    p_rprep.add_argument("--suites", default="")
+    p_rprep.add_argument("--allow-partial", action="store_true")
+    p_rprep.add_argument("--json", action="store_true")
+    p_rprep.set_defaults(func=_cmd_release_prepare)
 
     p_fit = sub.add_parser("fit", help="FIT image utilities")
     fsub = p_fit.add_subparsers(dest="fit_cmd", required=True)

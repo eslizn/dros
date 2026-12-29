@@ -1,0 +1,427 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (leave empty for v0.0.0-manual-<shortsha>)"
+        required: false
+        type: string
+        default: ""
+      publish_mode:
+        description: "Release publication state (ignored on tag push)"
+        required: false
+        type: choice
+        default: draft
+        options:
+          - draft
+          - prerelease
+          - release
+          - artifacts-only
+      boards:
+        description: "Optional comma-separated board IDs filter (empty = all enabled boards)"
+        required: false
+        type: string
+        default: ""
+      suites:
+        description: "Optional comma-separated Debian suites filter (empty = all enabled suites)"
+        required: false
+        type: string
+        default: ""
+      skip_qemu:
+        description: "Skip Gate 4 QEMU verification (manual debug only; ignored on tag push)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Gate 1 - Validate, Test & Plan Release
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      should_publish: ${{ steps.plan.outputs.should_publish }}
+      is_draft: ${{ steps.plan.outputs.is_draft }}
+      is_prerelease: ${{ steps.plan.outputs.is_prerelease }}
+      run_qemu: ${{ steps.plan.outputs.run_qemu }}
+      boards: ${{ steps.plan.outputs.boards }}
+      suites: ${{ steps.plan.outputs.suites }}
+      kernel_jobs: ${{ steps.plan.outputs.kernel_jobs }}
+      image_jobs: ${{ steps.plan.outputs.image_jobs }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install validation and host C test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential shellcheck device-tree-compiler u-boot-tools dpkg-dev jq
+          python3 -m pip install --upgrade pip
+          python3 -m pip install "PyYAML>=6.0" pytest ruff
+
+      - name: Validate DROS repository
+        run: PYTHONPATH=tools python3 -m dros_build validate
+
+      - name: Run Ruff lint
+        run: ruff check tools
+
+      - name: Run pytest suite (includes C11 ASan/UBSan tests)
+        run: PYTHONPATH=tools pytest -v tools/tests
+
+      - name: Run ShellCheck on target and host scripts
+        run: |
+          shellcheck -s sh \
+            packages/initramfs-overlay-ubi/hooks/overlay-ubi \
+            packages/initramfs-overlay-ubi/scripts/dros-ubi \
+            packages/initramfs-overlay-ubi/scripts/local-bottom/overlay-ubi \
+            packages/initramfs-overlay-ubi/sbin/apt-restore-packages \
+            packages/fit-ubi-upgrade/sbin/fit-sysupgrade \
+            features/wifi-mt7916-wed/rootfs/usr/libexec/nft-flowtable-wlan-hook \
+            tools/hw-probe/extract-voip-hw.sh \
+            docker/entrypoint.sh \
+            tools/docker-build.sh
+
+      - name: Compute release policy and filtered build matrix
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          IN_TAG: ${{ github.event.inputs.release_tag }}
+          IN_MODE: ${{ github.event.inputs.publish_mode }}
+          IN_BOARDS: ${{ github.event.inputs.boards }}
+          IN_SUITES: ${{ github.event.inputs.suites }}
+          IN_SKIP_QEMU: ${{ github.event.inputs.skip_qemu }}
+        run: |
+          set -eu
+          if [ "$EVENT_NAME" = "push" ]; then
+            TAG="$REF_NAME"
+            MODE="release"
+            BOARDS=""
+            SUITES=""
+            SKIP_FLAG=""
+          else
+            short_sha="${SHA%"${SHA#???????}"}"
+            TAG="${IN_TAG:-v0.0.0-manual-${short_sha}}"
+            MODE="${IN_MODE:-draft}"
+            BOARDS="${IN_BOARDS:-}"
+            SUITES="${IN_SUITES:-}"
+            if [ "${IN_SKIP_QEMU:-false}" = "true" ]; then
+              SKIP_FLAG="--skip-qemu"
+            else
+              SKIP_FLAG=""
+            fi
+          fi
+          # shellcheck disable=SC2086
+          plan_json="$(PYTHONPATH=tools python3 -m dros_build release plan \
+            --event "$EVENT_NAME" \
+            --tag "$TAG" \
+            --publish-mode "$MODE" \
+            --boards "$BOARDS" \
+            --suites "$SUITES" \
+            $SKIP_FLAG \
+            --json)"
+          printf '%s\n' "$plan_json"
+          {
+            printf 'tag=%s\n' "$(printf '%s' "$plan_json" | jq -r '.tag')"
+            printf 'should_publish=%s\n' "$(printf '%s' "$plan_json" | jq -r '.should_publish')"
+            printf 'is_draft=%s\n' "$(printf '%s' "$plan_json" | jq -r '.is_draft')"
+            printf 'is_prerelease=%s\n' "$(printf '%s' "$plan_json" | jq -r '.is_prerelease')"
+            printf 'run_qemu=%s\n' "$(printf '%s' "$plan_json" | jq -r '.run_qemu')"
+            printf 'boards=%s\n' "$BOARDS"
+            printf 'suites=%s\n' "$SUITES"
+            printf 'kernel_jobs=%s\n' "$(printf '%s' "$plan_json" | jq -c '.kernel_jobs')"
+            printf 'image_jobs=%s\n' "$(printf '%s' "$plan_json" | jq -c '.image_jobs')"
+          } >> "$GITHUB_OUTPUT"
+
+  build-kernel:
+    name: Gate 2 - Kernel, kmods & C11 Userspace (${{ matrix.target }} @ ${{ matrix.kernel_stream }})
+    needs: prepare
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.prepare.outputs.kernel_jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve artifact metadata
+        id: meta
+        env:
+          TARGET: ${{ matrix.target }}
+          KERNEL_STREAM: ${{ matrix.kernel_stream }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          artifact_id="${TARGET//\//-}-${KERNEL_STREAM}"
+          cross_compile=""
+          if [ "$ARCH" = "arm64" ]; then
+            cross_compile="aarch64-linux-gnu-"
+          fi
+          printf 'artifact_id=%s\n' "$artifact_id" >> "$GITHUB_OUTPUT"
+          printf 'cross_compile=%s\n' "$cross_compile" >> "$GITHUB_OUTPUT"
+
+      - name: Install pure-C cross-build toolchain and Python dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            build-essential patch file pkg-config curl ca-certificates \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            libc6-dev-arm64-cross bc bison flex libssl-dev libelf-dev dwarves \
+            kmod cpio xz-utils zstd device-tree-compiler u-boot-tools \
+            dpkg-dev fakeroot rsync
+          python3 -m pip install "PyYAML>=6.0"
+
+      - name: Cache locked upstream sources
+        uses: actions/cache@v4
+        with:
+          path: build/sources
+          key: dros-sources-${{ hashFiles('upstreams.lock.yaml') }}
+
+      - name: Fetch locked upstream sources and firmware
+        run: PYTHONPATH=tools python3 -m dros_build upstream fetch
+
+      - name: Verify 3-layer zero-fuzz patch queue
+        env:
+          UPSTREAM_KEY: ${{ matrix.upstream }}
+          TARGET: ${{ matrix.target }}
+          KERNEL_STREAM: ${{ matrix.kernel_stream }}
+        run: |
+          version="$(python3 -c '
+          import os, yaml
+          data = yaml.safe_load(open("upstreams.lock.yaml", encoding="utf-8"))
+          print(data["upstreams"][os.environ["UPSTREAM_KEY"]]["version"])
+          ')"
+          tarball="build/sources/linux-${version}.tar.xz"
+          rm -rf build/sources/patch-verify-tree
+          mkdir -p build/sources/patch-verify-tree
+          tar -xf "$tarball" -C build/sources/patch-verify-tree --strip-components=1
+          git -C build/sources/patch-verify-tree init -q
+          git -C build/sources/patch-verify-tree config user.name "DROS CI"
+          git -C build/sources/patch-verify-tree config user.email "ci@dros.local"
+          git -C build/sources/patch-verify-tree add -A
+          git -C build/sources/patch-verify-tree commit -q -m "baseline"
+          PYTHONPATH=tools python3 -m dros_build upstream verify-patches \
+            --kernel-tree build/sources/patch-verify-tree \
+            --target "$TARGET" \
+            --kernel-stream "$KERNEL_STREAM"
+          rm -rf build/sources/patch-verify-tree
+
+      - name: Build kernel, DTBs, out-of-tree kmods, and NPU firmware
+        run: |
+          PYTHONPATH=tools python3 -m dros_build build kernel \
+            --kernel-stream "${{ matrix.kernel_stream }}" \
+            --target "${{ matrix.target }}" \
+            --arch "${{ matrix.arch }}" \
+            --cross-compile "${{ steps.meta.outputs.cross_compile }}"
+
+      - name: Build DROS userspace .deb packages
+        run: PYTHONPATH=tools python3 -m dros_build build packages --out-dir build/debs/userspace
+
+      - name: Upload kernel and userspace package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dros-release-kernel-${{ steps.meta.outputs.artifact_id }}
+          path: |
+            build/kernel/artifacts
+            build/debs/kernel
+            build/debs/userspace
+            build/sources/linux-firmware/mediatek/*.bin
+          if-no-files-found: error
+
+  build-image:
+    name: Gate 3/4 - Rootfs, FIT<=58MiB & QEMU (${{ matrix.board }} / ${{ matrix.suite }} / ${{ matrix.kernel_stream }})
+    needs: [prepare, build-kernel]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.prepare.outputs.image_jobs) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve artifact metadata
+        id: meta
+        env:
+          TARGET: ${{ matrix.target }}
+          KERNEL_STREAM: ${{ matrix.kernel_stream }}
+        run: |
+          printf 'artifact_id=%s\n' "${TARGET//\//-}-${KERNEL_STREAM}" >> "$GITHUB_OUTPUT"
+
+      - name: Download kernel and package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dros-release-kernel-${{ steps.meta.outputs.artifact_id }}
+          path: build
+
+      - name: Install rootfs, FIT, and QEMU dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            mmdebstrap debootstrap debian-archive-keyring squashfs-tools \
+            u-boot-tools device-tree-compiler mtd-utils cpio xz-utils \
+            qemu-user-static binfmt-support arch-test qemu-system-arm
+          python3 -m pip install "PyYAML>=6.0"
+
+      - name: Build per-board Rootfs and FIT .itb image
+        run: |
+          PYTHONPATH=tools python3 -m dros_build build image \
+            --board "${{ matrix.board }}" \
+            --suite "${{ matrix.suite }}" \
+            --kernel-stream "${{ matrix.kernel_stream }}" \
+            --kernel-artifacts-dir build/kernel/artifacts \
+            --kernel-deb-dir build/debs/kernel \
+            --userspace-deb-dir build/debs/userspace \
+            --image-id "${{ needs.prepare.outputs.tag }}-${{ matrix.suite }}-${{ matrix.kernel_stream }}-${{ matrix.board }}" \
+            --out-dir out
+
+      - name: Verify FIT image in QEMU aarch64 + nandsim (Gate 4)
+        if: needs.prepare.outputs.run_qemu == 'true'
+        run: |
+          PYTHONPATH=tools python3 -m dros_build verify qemu \
+            --image "out/dros-${{ matrix.suite }}-${{ matrix.kernel_stream }}-${{ matrix.board }}.itb" \
+            --kernel build/kernel/artifacts/Image
+
+      - name: Upload FIT image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dros-release-image-${{ matrix.board }}-${{ matrix.suite }}-${{ matrix.kernel_stream }}
+          path: out/*.itb
+          if-no-files-found: error
+
+  publish-release:
+    name: Assemble Checksums & Publish GitHub Release
+    needs: [prepare, build-kernel, build-image]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML
+        run: python3 -m pip install "PyYAML>=6.0"
+
+      - name: Download all FIT image artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dros-release-image-*
+          path: release-in/images
+
+      - name: Download kernel and userspace package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dros-release-kernel-*
+          path: release-in/kernel
+
+      - name: Assemble reproducible release bundle and SHA256SUMS
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          RUN_QEMU: ${{ needs.prepare.outputs.run_qemu }}
+          BOARDS: ${{ needs.prepare.outputs.boards }}
+          SUITES: ${{ needs.prepare.outputs.suites }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          extra_args=""
+          if [ "$RUN_QEMU" != "true" ]; then
+            extra_args="--no-qemu-verified"
+          fi
+          # shellcheck disable=SC2086
+          PYTHONPATH=tools python3 -m dros_build release prepare \
+            --tag "$TAG" \
+            --images-dir release-in/images \
+            --kernel-deb-dir release-in/kernel \
+            --userspace-deb-dir release-in/kernel \
+            --out-dir release-out \
+            --commit-sha "$COMMIT_SHA" \
+            --boards "$BOARDS" \
+            --suites "$SUITES" \
+            $extra_args \
+            --json
+          (cd release-out && sha256sum -c SHA256SUMS)
+
+      - name: Upload assembled release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dros-release-bundle-${{ needs.prepare.outputs.tag }}
+          path: release-out/*
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Publish or update GitHub Release idempotently
+        if: needs.prepare.outputs.should_publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          IS_DRAFT: ${{ needs.prepare.outputs.is_draft }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          set -- release-out/*.itb release-out/SHA256SUMS release-out/release-manifest.json
+          for tar_asset in release-out/dros-debs-*.tar.gz; do
+            if [ -f "$tar_asset" ]; then
+              set -- "$@" "$tar_asset"
+            fi
+          done
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$@" --clobber
+            gh release edit "$TAG" \
+              --title "DROS $TAG" \
+              --notes-file release-out/RELEASE_NOTES.md \
+              --draft="$IS_DRAFT" \
+              --prerelease="$IS_PRERELEASE"
+          else
+            if [ "$IS_DRAFT" = "true" ]; then
+              if [ "$IS_PRERELEASE" = "true" ]; then
+                gh release create "$TAG" "$@" \
+                  --target "$COMMIT_SHA" \
+                  --title "DROS $TAG" \
+                  --notes-file release-out/RELEASE_NOTES.md \
+                  --draft \
+                  --prerelease
+              else
+                gh release create "$TAG" "$@" \
+                  --target "$COMMIT_SHA" \
+                  --title "DROS $TAG" \
+                  --notes-file release-out/RELEASE_NOTES.md \
+                  --draft
+              fi
+            elif [ "$IS_PRERELEASE" = "true" ]; then
+              gh release create "$TAG" "$@" \
+                --target "$COMMIT_SHA" \
+                --title "DROS $TAG" \
+                --notes-file release-out/RELEASE_NOTES.md \
+                --prerelease
+            else
+              gh release create "$TAG" "$@" \
+                --target "$COMMIT_SHA" \
+                --title "DROS $TAG" \
+                --notes-file release-out/RELEASE_NOTES.md
+            fi
+          fi

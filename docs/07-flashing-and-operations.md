@@ -129,3 +129,19 @@ reboot
 ```
 
 后续硬件定义确认流程参见 [05-voip-fxs-roadmap.md](05-voip-fxs-roadmap.md)。
+
+---
+
+## 6. 发行包构建与校验（Tag / 手动触发）
+
+仓库通过独立的 [`.github/workflows/release.yml`](../.github/workflows/release.yml)（默认最小权限 `contents: read`，仅末尾发布 Job 授予 `contents: write`）自动产出可刷机发行资产：
+
+- **Tag 触发（`v*`）**：`vX.Y.Z` 自动发布为正式 **Release**，带 `-` 后缀（如 `v0.1.0-rc1`）自动标为 **Pre-release**；强制要求全部 6 个矩阵 `.itb`（`3` 款设备 × `trixie` / `bookworm`）通过 Gate 4 QEMU `nandsim` 验收后方可发布。
+- **手动触发（`workflow_dispatch`）**：默认发布为 **Draft** 草稿（支持切换为 `prerelease` / `release` / `artifacts-only`），支持按 `boards` / `suites` 逗号列表筛选及应急 `skip_qemu` 开关；同 Tag 重跑会幂等覆盖更新资产与 Release Notes。
+- **发行资产与本地校验**：每个 Release 包含全部 `.itb` 固件、`dros-debs-<tag>-arm64.tar.gz`（确定性打包的自建内核与用户态 `.deb`）、`release-manifest.json` 及 `SHA256SUMS`。下载后执行：
+  ```sh
+  sha256sum -c SHA256SUMS
+  ```
+- **本地组装**：也可以用 `PYTHONPATH=tools python3 -m dros_build release prepare --tag <tag> --images-dir out --kernel-deb-dir build/debs/kernel --userspace-deb-dir build/debs/userspace --out-dir release-out` 在本地生成相同结构的发行目录（若仅构建了部分板型可加 `--allow-partial`）。
+- **私有仓库提示**：若 GitHub 私有仓库的 Actions 分钟数/额度受限导致作业在 `0` step 内失败，请先在 GitHub Settings 检查 Actions 权限与计费额度，或接入 Self-hosted Runner。
+

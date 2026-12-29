@@ -136,6 +136,23 @@ PYTHONPATH=tools python3 -m dros_build verify qemu \
 
 </details>
 
+### 自动发行流水线（GitHub Release）
+
+推送 `v*` SemVer 标签或手动触发 [`.github/workflows/release.yml`](.github/workflows/release.yml) 即可自动执行 **Gate 1–4 全链路构建与 QEMU 验收**，并发布包含 6 个 `.itb` 固件、`dros-debs-<tag>-arm64.tar.gz`、`release-manifest.json` 与 `SHA256SUMS` 的 GitHub Release：
+
+```bash
+# 正式版 (vX.Y.Z) 或预发布版 (vX.Y.Z-rc1)
+git tag v0.1.0 && git push origin v0.1.0
+
+# 本地汇总已构建产物并校验完整性（同 CI publish-release 逻辑）
+PYTHONPATH=tools python3 -m dros_build release prepare \
+  --tag v0.1.0 --images-dir out \
+  --kernel-deb-dir build/debs/kernel \
+  --userspace-deb-dir build/debs/userspace \
+  --out-dir release-out
+(cd release-out && sha256sum -c SHA256SUMS)
+```
+
 ---
 
 ## 新设备接入
