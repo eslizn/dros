@@ -666,6 +666,22 @@ def _apply_and_refresh(
         dst_path.write_text(header + body.lstrip("\n"), encoding="utf-8")
         return "exact"
 
+    rev_check = _run(
+        [
+            "git",
+            "-C",
+            str(tree),
+            "apply",
+            "--reverse",
+            "--check",
+            "--whitespace=nowarn",
+            str(src_path),
+        ],
+        check=False,
+    )
+    if rev_check.returncode == 0:
+        return "already_applied"
+
     gapply = _run(
         ["git", "-C", str(tree), "apply", "--whitespace=nowarn", str(src_path)],
         check=False,
@@ -1376,6 +1392,24 @@ def configure_kernel_tracking(
             **selected,
             "sha256": tarball_sha,
         }
+        for kmod_pkg in ("airoha-pon-modules", "airoha-mt76-modules"):
+            manifest_path = repo_root / "packages" / kmod_pkg / "package.yaml"
+            if not manifest_path.is_file():
+                continue
+            m_text = manifest_path.read_text(encoding="utf-8")
+            m_text = re.sub(
+                r'^version:\s*"[^"]+"$',
+                f'version: "{sel_ver}-1"',
+                m_text,
+                count=1,
+                flags=re.MULTILINE,
+            )
+            m_text = re.sub(
+                r"linux-image-[0-9]+\.[0-9]+(?:\.[0-9]+)?-dros-an7581",
+                f"linux-image-{sel_ver}-dros-an7581",
+                m_text,
+            )
+            manifest_path.write_text(m_text, encoding="utf-8")
 
     upstreams[upstream_name] = entry
     lock["tracking_policy"] = policy

@@ -1,0 +1,9 @@
+# Pin Airoha GDM2 (ethernet@2) optical WAN data-path netdev name to pon0
+# and preserve its factory NVMEM MAC address for Airoha NPU PPE offload.
+[Match]
+Driver=airoha_eth
+Property=OF_FULLNAME=*/ethernet@2
+
+[Link]
+Name=pon0
+MACAddressPolicy=none

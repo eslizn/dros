@@ -1,0 +1,9 @@
+# Bring MT7530 DSA switch conduit UP without IP/LLA addressing on the raw tag master.
+[Match]
+Name=gdm1
+
+[Network]
+ConfigureWithoutCarrier=yes
+LinkLocalAddressing=no
+LLDP=no
+EmitLLDP=no

@@ -1,0 +1,2 @@
+# Drop custom variable redefinitions or additional rules into /etc/nftables.d/*.nft.
+# Files in this directory are included by /etc/nftables.conf in lexical order.

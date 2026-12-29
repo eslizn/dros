@@ -275,6 +275,13 @@ def _assert_kconfig_invariants(config_path: Path) -> None:
         "CONFIG_NET_MEDIATEK_WED_COMMON",
         "CONFIG_PCS_AIROHA_AN7581",
         "CONFIG_NFT_FLOW_OFFLOAD",
+        "CONFIG_NFT_FIB_INET",
+        "CONFIG_WIREGUARD",
+        "CONFIG_USB_RTL8152",
+        "CONFIG_USB_NET_CDCETHER",
+        "CONFIG_USB_NET_CDC_NCM",
+        "CONFIG_USB_NET_RNDIS_HOST",
+        "CONFIG_NTFS3_FS",
         "CONFIG_MTD_NAND_NANDSIM",
     )
     missing = [sym for sym in required_symbols if cfg.get(sym) not in ("y", "m")]
@@ -282,7 +289,9 @@ def _assert_kconfig_invariants(config_path: Path) -> None:
         raise RuntimeError(f"Required kernel config symbols not enabled: {missing}")
 
 
-def _unused_defconfig_disables(config_path: Path) -> list[str]:
+def _unused_defconfig_disables(
+    config_path: Path, keep_symbols: set[str] | None = None
+) -> list[str]:
     keep_arch = {"CONFIG_ARCH_AIROHA", "CONFIG_ARCH_VIRT"}
     keep_net_vendor = {"CONFIG_NET_VENDOR_AIROHA"}
     keep_net_dsa = {
@@ -315,8 +324,6 @@ def _unused_defconfig_disables(config_path: Path) -> list[str]:
         "CONFIG_CAN",
         "CONFIG_IP_VS",
         "CONFIG_FUSE_FS",
-        "CONFIG_FAT_FS",
-        "CONFIG_VFAT_FS",
         "CONFIG_MSDOS_FS",
         "CONFIG_EXT2_FS",
         "CONFIG_EXT3_FS",
@@ -346,7 +353,6 @@ def _unused_defconfig_disables(config_path: Path) -> list[str]:
         "CONFIG_USB_MUSB_HDRC",
         "CONFIG_USB_EHCI_HCD",
         "CONFIG_USB_OHCI_HCD",
-        "CONFIG_USB_NET_DRIVERS",
         "CONFIG_USB_SERIAL",
         "CONFIG_USB_CHIPIDEA",
         "CONFIG_USB_ISP1760",
@@ -368,7 +374,6 @@ def _unused_defconfig_disables(config_path: Path) -> list[str]:
         "CONFIG_RDS",
         "CONFIG_L2TP",
         "CONFIG_BATMAN_ADV",
-        "CONFIG_WIREGUARD",
         "CONFIG_RTC_CLASS",
         "CONFIG_PM_SLEEP",
         "CONFIG_SUSPEND",
@@ -491,8 +496,11 @@ def _unused_defconfig_disables(config_path: Path) -> list[str]:
     for sym in explicit_disables:
         if cfg.get(sym) in ("y", "m"):
             disabled_set.add(sym)
-    # Re-enable NF_TABLES_BRIDGE (needed for router-core/nftables) - ensure not disabled.
+    # Re-enable NF_TABLES_BRIDGE (needed for router-core/nftables) and any symbol
+    # explicitly requested in base.config or feature fragments.
     disabled_set.discard("CONFIG_NF_TABLES_BRIDGE")
+    if keep_symbols:
+        disabled_set.difference_update(keep_symbols)
     return [f"# {sym} is not set" for sym in sorted(disabled_set)]
 
 
@@ -526,6 +534,13 @@ def configure_kernel(
     features_frag = cfg_dir / "features.config"
     features_frag.write_text(_collect_feature_kconfig_fragments(repo_root), encoding="utf-8")
 
+    explicit_keep = {
+        sym
+        for frag in (*(Path(p) for p in base_configs), features_frag)
+        for sym, val in _parse_kconfig(frag).items()
+        if val in ("y", "m")
+    }
+
     overrides_lines = [
         f'CONFIG_LOCALVERSION="{localversion}"',
         "# CONFIG_LOCALVERSION_AUTO is not set",
@@ -545,7 +560,7 @@ def configure_kernel(
         # Required by out-of-tree mt7915e debugfs fwlog relay channel.
         "CONFIG_RELAY=y",
         # Trim heavy server/desktop subsystems from arm64 defconfig.
-        *_unused_defconfig_disables(kernel_src / ".config"),
+        *_unused_defconfig_disables(kernel_src / ".config", keep_symbols=explicit_keep),
         "",
     ]
     overrides_frag = cfg_dir / "dros-overrides.config"
@@ -751,7 +766,7 @@ kver="{krel}"
 if command -v depmod >/dev/null 2>&1; then
     depmod -a "$kver"
 fi
-if command -v update-initramfs >/dev/null 2>&1; then
+if [ "${{INITRD:-}}" != "No" ] && command -v update-initramfs >/dev/null 2>&1; then
     update-initramfs -c -k "$kver" || update-initramfs -u -k "$kver"
 fi
 """,
@@ -906,7 +921,7 @@ def _prepare_mt76_backport_shim(shim_root: Path) -> Path:
     bp_dir = shim_root / "backport"
     bp_dir.mkdir(parents=True, exist_ok=True)
     (bp_dir / "autoconf.h").write_text(
-        "/* Minimal backport autoconf shim for standalone pbs05/mt76 Kbuild. */\n"
+        "/* Minimal backport autoconf shim for standalone openwrt/mt76 Kbuild. */\n"
         "#ifndef _DROS_BACKPORT_AUTOCONF_H\n"
         "#define _DROS_BACKPORT_AUTOCONF_H\n"
         "#include <generated/autoconf.h>\n"

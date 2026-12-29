@@ -17,7 +17,7 @@ from dros_build.models import (
     SuiteEntry,
 )
 
-FORBIDDEN_CUSTOM_PATHS = ("/etc/dros", "/etc/config/", "/etc/board.json")
+FORBIDDEN_CUSTOM_PATHS = ("/etc/dros", "/etc/config/", "/etc/board.json", "/etc/pon/")
 VALID_KERNEL_CHANNELS = ("latest-lts", "pinned-lts", "stable", "mainline", "pinned")
 
 
@@ -121,6 +121,7 @@ def load_features(repo_root: Path) -> dict[str, FeatureSpec]:
             description=str(raw.get("description", "")),
             packages=[str(p) for p in raw.get("packages", [])],
             replaces_packages=[str(p) for p in raw.get("replaces_packages", [])],
+            enable_services=[str(s) for s in raw.get("enable_services", [])],
             kconfig_fragment=str(raw.get("kconfig_fragment", "")),
             rootfs_dir=rootfs_dir,
             enabled_by_default=bool(raw.get("enabled_by_default", True)),
@@ -165,6 +166,7 @@ def resolve_board(
         replaced.update(feature_map[cap].replaces_packages)
 
     packages: list[str] = []
+    enable_services: list[str] = []
     kconfig_fragments: list[str] = []
     rootfs_dirs: list[Path] = []
     for cap in caps:
@@ -172,6 +174,9 @@ def resolve_board(
         for pkg in spec.packages:
             if pkg not in replaced and pkg not in packages:
                 packages.append(pkg)
+        for svc in spec.enable_services:
+            if svc not in enable_services:
+                enable_services.append(svc)
         if spec.kconfig_fragment.strip():
             kconfig_fragments.append(spec.kconfig_fragment.strip())
         if spec.rootfs_dir is not None and spec.rootfs_dir.is_dir():
@@ -197,6 +202,7 @@ def resolve_board(
         network=dict(merged.get("network", {})),
         capabilities=caps,
         packages=packages,
+        enable_services=enable_services,
         kconfig_fragments=kconfig_fragments,
         rootfs_dirs=rootfs_dirs,
         source_path=board_path,
@@ -326,11 +332,18 @@ def validate_repo(repo_root: Path) -> list[str]:
         if board.id != entry.id:
             errors.append(f"Board ID mismatch: matrix={entry.id}, board.yaml={board.id}")
 
-        target_yaml = (
-            repo_root / "targets" / board.target_family / board.target_subtarget / "target.yaml"
-        )
+        target_dir = repo_root / "targets" / board.target_family / board.target_subtarget
+        target_yaml = target_dir / "target.yaml"
         if not target_yaml.is_file():
             errors.append(f"Missing target definition for {board.id}: {target_yaml}")
+        else:
+            dtb_stem = board.dtb.removesuffix(".dtb")
+            dts_file = target_dir / "dts" / f"{dtb_stem}.dts"
+            if not dts_file.is_file():
+                errors.append(
+                    f"Board {board.id} references DTB '{board.dtb}' with no matching DTS: "
+                    f"{dts_file}"
+                )
 
         if board.max_fit_size_mib >= 64:
             errors.append(f"Board {board.id} max_fit_size_mib must be < 64 MiB")
@@ -349,6 +362,58 @@ def validate_repo(repo_root: Path) -> list[str]:
             if "airoha-en7581-mt7916-npu-firmware" not in board.packages:
                 errors.append(
                     f"Board {board.id} enables wifi-mt7916-wed without MT7916 NPU firmware"
+                )
+
+        if "pon-airoha-xpon" in board.capabilities:
+            for pon_pkg in ("airoha-pon-modules", "airoha-pon-userspace"):
+                if pon_pkg not in board.packages:
+                    errors.append(
+                        f"Board {board.id} enables pon-airoha-xpon without {pon_pkg}"
+                    )
+            if "airoha-pond@line0.service" not in board.enable_services:
+                errors.append(
+                    f"Board {board.id} enables pon-airoha-xpon without enabling "
+                    "airoha-pond@line0.service"
+                )
+        else:
+            for pon_pkg in ("airoha-pon-modules", "airoha-pon-userspace"):
+                if pon_pkg in board.packages:
+                    errors.append(
+                        f"Board {board.id} omits pon-airoha-xpon but pulls in {pon_pkg}"
+                    )
+            if "airoha-pond@line0.service" in board.enable_services:
+                errors.append(
+                    f"Board {board.id} omits pon-airoha-xpon but enables "
+                    "airoha-pond@line0.service"
+                )
+
+    # Keep out-of-tree kmod package manifests aligned with the primary enabled kernel stream.
+    primary_kver: str | None = None
+    for stream in matrix.kernel_streams:
+        if stream.enabled and isinstance(upstream_map.get(stream.upstream), dict):
+            ver = upstream_map[stream.upstream].get("version")
+            if ver:
+                primary_kver = str(ver)
+                break
+    if primary_kver:
+        expected_pkg_ver = f"{primary_kver}-1"
+        expected_kdep = f"linux-image-{primary_kver}-dros-an7581"
+        for kmod_pkg in ("airoha-pon-modules", "airoha-mt76-modules"):
+            manifest_path = repo_root / "packages" / kmod_pkg / "package.yaml"
+            if not manifest_path.is_file():
+                continue
+            manifest = _load_yaml(manifest_path)
+            actual_ver = str(manifest.get("version", ""))
+            if actual_ver != expected_pkg_ver:
+                errors.append(
+                    f"packages/{kmod_pkg}/package.yaml version ({actual_ver!r}) "
+                    f"drifted from locked kernel ({expected_pkg_ver!r})"
+                )
+            deps = [str(d) for d in manifest.get("depends", [])]
+            if expected_kdep not in deps:
+                errors.append(
+                    f"packages/{kmod_pkg}/package.yaml depends ({deps}) "
+                    f"missing '{expected_kdep}'"
                 )
 
     # Ensure no custom /etc/dros or OpenWrt /etc/config paths leaked into rootfs templates.

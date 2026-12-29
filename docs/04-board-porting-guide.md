@@ -43,13 +43,13 @@ capabilities:
 
 | Feature ID | 默认启用 | 说明 | 核心包 / 内核配置 |
 | :--- | :---: | :--- | :--- |
-| `router-core` | 随板声明 | 原生 Debian 路由底座（网络、防火墙、PPPoE、DHCP/DNS、UBI Overlay 启动与升级） | `nftables`, `ppp`, `dnsmasq-base`, `initramfs-overlay-ubi`, `fit-ubi-upgrade` |
-| `pon-airoha-xpon` | 随板声明 | Airoha AN7581 xPON MAC 驱动与 Rust OMCI/OAM 代理（`/etc/pon/pon.conf`） | `airoha-pon-modules`, `airoha-pon-userspace` |
+| `router-core` | 随板声明 | 原生 Debian 路由底座（网络、防火墙、PPPoE、DHCPv4/RA、`dnsmasq-base` DNS 缓存转发、UBI Overlay 启动与升级） | `nftables`, `ppp`, `dnsmasq-base`, `initramfs-overlay-ubi`, `fit-ubi-upgrade`, `CONFIG_WIREGUARD=m` |
+| `pon-airoha-xpon` | 随板声明 | Airoha AN7581 xPON MAC 驱动与 Rust OMCI/OAM 代理（`/etc/airoha-pon/pon.conf`，自动启用 `airoha-pond@line0`） | `airoha-pon-modules`, `airoha-pon-userspace` |
 | `pon-frontend-paged-bosa` | 随板声明 | GN28L95 / UX3363 分页 BOSA 光前端支持 | 内置模块于 `airoha-pon-modules` |
-| `offload-airoha-ppe` | 随板声明 | Airoha NPU PPE 有线硬件流表卸载（与 Wi-Fi WED 固件自动互斥） | `airoha-en7581-npu-firmware` |
+| `offload-airoha-ppe` | 随板声明 | Airoha NPU PPE 有线硬件流表卸载与 `gdm1` 主口策略（与 Wi-Fi WED 固件自动互斥） | `airoha-en7581-npu-firmware` |
 | `phy-maxlinear-gpy211` | 随板声明 | MaxLinear GPY211C 外置 2.5GbE PHY（`gdm4` → `lan1`） | `CONFIG_MAXLINEAR_GPHY=y` |
-| `wifi-mt7916-wed` | 随板声明 | MediaTek MT7916D Wi-Fi 6 AP 与 AN7581 NPU WED 无线硬件卸载 | `hostapd`, `iw`, `wireless-regdb`, `airoha-mt76-modules`, `airoha-en7581-mt7916-npu-firmware` |
-| `usb3-storage` | 随板声明 | USB 3.0 主机控制器与移动存储支持 | `CONFIG_USB_XHCI_HCD=m`, `CONFIG_USB_XHCI_MTK=m`, `CONFIG_PHY_AIROHA_AN7581_USB=m`, `CONFIG_USB_STORAGE=m` |
+| `wifi-mt7916-wed` | 随板声明 | MediaTek MT7916D Wi-Fi 6 AP（含双频 `hostapd` 模板）与 AN7581 NPU WED 无线硬件卸载 | `hostapd`, `iw`, `wireless-regdb`, `airoha-mt76-modules`, `airoha-en7581-mt7916-npu-firmware` |
+| `usb3-storage` | 随板声明 | USB 3.0 主机控制器、移动存储（`FAT`/`exFAT`/`NTFS3`）与 USB 网卡/4G-5G 共享备份 WAN | `CONFIG_USB_XHCI_MTK=m`, `CONFIG_USB_STORAGE=m`, `CONFIG_NTFS3_FS=m`, `CONFIG_USB_RTL8152=m`, `CONFIG_USB_NET_CDC_NCM=m`, `CONFIG_USB_NET_RNDIS_HOST=m` |
 | `voip-fxs-pcm` | 否（可选） | VoIP FXS/PCM 语音预留（AN7581 ASoC PCM 模块 + `baresip-core`） | `baresip-core`, `alsa-utils`, `CONFIG_SND_SOC=m` |
 
 ---
@@ -87,7 +87,7 @@ capabilities:
 | `0x2010` | `0x0008` (8 B) | `fiberhome_pon_serial` | 解码后的 8 字节 ONU PON 序列号（4 字节厂商 ID + 4 字节序列） |
 | `0x2020` | `0x0020` (32 B) | `fiberhome_device_serial` | 定长 NUL 结尾产品序列号 |
 
-> **FHS 说明**：DROS 不生成 OpenWrt 的 `/etc/board.json`。硬件 MAC、光校准和 MT7916 EEPROM 全部由内核通过设备树 `nvmem-cells` 原生读取；如需在用户态覆盖 PON 序列号/LOID，直接编辑 `/etc/pon/pon.conf`。
+> **FHS 说明**：DROS 不生成 OpenWrt 的 `/etc/board.json`。硬件 MAC、光校准和 MT7916 EEPROM 全部由内核通过设备树 `nvmem-cells` 原生读取；如需在用户态覆盖 PON 序列号/LOID，直接编辑 `/etc/airoha-pon/pon.conf`。
 
 ---
 

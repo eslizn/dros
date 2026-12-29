@@ -1,0 +1,39 @@
+# /etc/hostapd/wlan0.conf.example — MT7916D 2.4 GHz Wi-Fi 6 (802.11ax) AP template
+#
+# Radio stays disabled out of the box because ubi:factory carries no per-unit passphrase.
+# To enable 2.4 GHz Wi-Fi bridged into br-lan (with automatic AN7581 NPU WED flowtable offload):
+#   cp /etc/hostapd/wlan0.conf.example /etc/hostapd/wlan0.conf
+#   chmod 0600 /etc/hostapd/wlan0.conf
+#   editor /etc/hostapd/wlan0.conf   # set country_code, ssid, and wpa_passphrase (>= 8 chars)
+#   systemctl enable --now hostapd@wlan0.service
+
+interface=wlan0
+bridge=br-lan
+driver=nl80211
+ctrl_interface=/var/run/hostapd
+
+country_code=CN
+ieee80211d=1
+hw_mode=g
+channel=6
+
+wmm_enabled=1
+ieee80211n=1
+ht_capab=[LDPC][SHORT-GI-20][SHORT-GI-40][TX-STBC][RX-STBC1]
+
+ieee80211ax=1
+he_su_beamformer=1
+he_su_beamformee=1
+he_mu_beamformer=1
+he_bss_color=8
+
+utf8_ssid=1
+ssid=DROS-2G
+
+auth_algs=1
+wpa=2
+wpa_key_mgmt=WPA-PSK SAE
+rsn_pairwise=CCMP
+ieee80211w=1
+sae_pwe=2
+wpa_passphrase=CHANGE_ME_BEFORE_ENABLING

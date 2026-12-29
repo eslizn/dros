@@ -11,14 +11,21 @@ FLOWTABLE_NAME="${NFT_FLOWTABLE_NAME_OBJ:-f}"
 if [ "$#" -gt 0 ]; then
 	ifaces="$*"
 else
-	ifaces="wlan0 wlan1"
+	ifaces=""
+	for net_dir in /sys/class/net/*; do
+		[ -d "${net_dir}/phy80211" ] || [ -d "${net_dir}/wireless" ] || continue
+		ifaces="${ifaces:+${ifaces} }${net_dir##*/}"
+	done
 fi
 
-if ! command -v nft >/dev/null 2>&1; then
+if ! command -v nft >/dev/null 2>&1 || [ -z "$ifaces" ]; then
 	exit 0
 fi
 
 for iface in $ifaces; do
+	case "$iface" in
+	*[!A-Za-z0-9_.-]* | "") continue ;;
+	esac
 	if [ -d "/sys/class/net/${iface}" ]; then
 		nft add flowtable "$TABLE_FAMILY" "$TABLE_NAME" "$FLOWTABLE_NAME" "{ devices = { ${iface} }; }" || {
 			printf 'nft-flowtable-wlan-hook: failed to enroll %s\n' "$iface" >&2

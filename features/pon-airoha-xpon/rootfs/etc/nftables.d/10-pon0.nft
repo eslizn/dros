@@ -1,0 +1,3 @@
+# Airoha xPON optical WAN offload & NAT definitions (installed only when pon-airoha-xpon is enabled).
+redefine FLOWTABLE_DEVS = { pon0, lan1, lan2, lan3, lan4 }
+redefine WAN_MASQ_DEVS = { "wan", "wan.*", "pon0", "pon0.*", "ppp*", "usb*", "wwan*" }

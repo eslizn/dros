@@ -13,7 +13,7 @@ DROS builds on official Debian (Debian 12 `bookworm` and Debian 13 `trixie`), pr
 ## Key Capabilities
 
 - **Authentic Debian Experience**: Zero proprietary config directories (no `/etc/dros/`, `/etc/config/`, or `/etc/board.json`). Every subsystem uses standard Debian `/etc` paths, online `apt install` works out of the box, and the target image ships zero Python.
-- **10G xPON ONU Stack**: Supports `XG-PON`, `XGS-PON`, and `10G-EPON` via `airoha-pond` (OMCI/OAM daemon) and `ponctl`, reads factory optical calibration natively through kernel NVMEM, and lets you configure SN / Registration ID / LOID in `/etc/pon/pon.conf`.
+- **10G xPON ONU Stack**: Conditionally packaged and auto-enabled per board via `pon-airoha-xpon` (`airoha-pond` OMCI/OAM daemon + `ponctl`), supporting `XG-PON`, `XGS-PON`, and `10G-EPON` with native kernel NVMEM optical calibration and customizable SN / Registration ID / LOID in `/etc/airoha-pon/pon.conf` (zero PON coupling on pure-Ethernet boards).
 - **Wire-Speed Hardware Offload**: `nftables` `flowtable` (`flags offload`) drives Airoha NPU PPE (wired) and MT7916 Wi-Fi 6 WED (wireless, via official `openwrt/mt76` + local patch queue). Wired and wireless NPU firmware packages are strictly separated per board.
 - **Flash-Friendly & Atomic Upgrades**: Read-only SquashFS (XZ ARM BCJ) + writable UBIFS (`zstd`) OverlayFS with volatile RAM logs and `zram` minimize NAND wear. First boot automatically reserves a `64 MiB` staging area on U-Boot's full-disk empty volume, enabling live atomic `fit-sysupgrade`, one-command `fit-sysupgrade --rollback`, cross-version config preservation, and `apt-restore-packages`.
 - **Multi-Suite Matrix & Automated Verification**: Tracks the **latest active Linux LTS (`longterm`)** by default (automatically ignoring non-LTS `stable`/`mainline` releases, while remaining adjustable via `upstreams.lock.yaml` or CLI); shares one LTS kernel `.deb` across `bookworm` and `trixie`, with a three-layer zero-fuzz patch queue and automated `verify qemu` (256 MiB NAND simulation).
@@ -24,9 +24,9 @@ DROS builds on official Debian (Debian 12 `bookworm` and Debian 13 `trixie`), pr
 
 | Board ID | Model | SoC / RAM / Flash | Wired Ports | Wi-Fi / USB | xPON | Measured `.itb` (`≤ 58 MiB`) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `fiberhome_hg5382a` | FiberHome HG5382A | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | None | Yes | Bookworm `49.1 MiB` / Trixie `53.1 MiB` |
-| `fiberhome_hg5585f-ct` | FiberHome HG5585F (CT) | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | MT7916D Wi-Fi 6 + USB 3.0 | Yes | Bookworm `50.7 MiB` / Trixie `54.8 MiB` |
-| `fiberhome_hg5585f-cu` | FiberHome HG5585F (CU) | AN7581 / 512M / 256M PNAND | `lan1..4` 1G | MT7916D Wi-Fi 6 + USB 3.0 | Yes | Bookworm `50.7 MiB` / Trixie `54.8 MiB` |
+| `fiberhome_hg5382a` | FiberHome HG5382A | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | None | Yes | Bookworm `49.1 MiB` / Trixie `53.2 MiB` |
+| `fiberhome_hg5585f-ct` | FiberHome HG5585F (CT) | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | MT7916D Wi-Fi 6 + USB 3.0 | Yes | Bookworm `50.8 MiB` / Trixie `54.9 MiB` |
+| `fiberhome_hg5585f-cu` | FiberHome HG5585F (CU) | AN7581 / 512M / 256M PNAND | `lan1..4` 1G | MT7916D Wi-Fi 6 + USB 3.0 | Yes | Bookworm `50.8 MiB` / Trixie `54.9 MiB` |
 
 > Always back up stock flash and the `factory` partition before flashing. See [Flashing, Daily Operations & Rollback Guide](docs/en/07-flashing-and-operations.md).
 
@@ -60,13 +60,13 @@ DROS composes declarative YAML layers: **`targets/` (SoC BSP) + `features/` (plu
 
 | Feature ID | Description |
 | :--- | :--- |
-| `router-core` | Core Debian router stack (`systemd-networkd`, `nftables`, `ppp`, `dnsmasq-base`, `initramfs-overlay-ubi`, `fit-sysupgrade`) |
-| `pon-airoha-xpon` | Airoha AN7581 xPON MAC driver and Rust OMCI/OAM daemon (`/etc/pon/pon.conf`) |
+| `router-core` | Core Debian router stack (`systemd-networkd`, `nftables`, `ppp`, `dnsmasq-base` DNS forwarder, `WireGuard` kmod, `initramfs-overlay-ubi`, `fit-sysupgrade`) |
+| `pon-airoha-xpon` | Airoha AN7581 xPON MAC driver and Rust OMCI/OAM daemon (`/etc/airoha-pon/pon.conf`, auto-enables `airoha-pond@line0` per board) |
 | `pon-frontend-paged-bosa` | GN28L95 / UX3363 paged BOSA optical frontend support |
-| `offload-airoha-ppe` | Airoha NPU PPE wired hardware flow offload (automatically replaced with MT7916 firmware when Wi-Fi WED is enabled) |
+| `offload-airoha-ppe` | Airoha NPU PPE wired hardware flow offload & `gdm1` DSA conduit policy (automatically replaced with MT7916 firmware when Wi-Fi WED is enabled) |
 | `phy-maxlinear-gpy211` | MaxLinear GPY211C external 2.5GbE PHY (`gdm4` → `lan1`) |
-| `wifi-mt7916-wed` | MediaTek MT7916D Wi-Fi 6 AP (`hostapd` + `pbs05/mt76`) with NPU WED hardware offload |
-| `usb3-storage` | USB 3.0 host controller and removable storage support |
+| `wifi-mt7916-wed` | MediaTek MT7916D Wi-Fi 6 AP (`hostapd` dual-band templates + `openwrt/mt76`) with NPU WED hardware offload |
+| `usb3-storage` | USB 3.0 host controller, removable storage (`ext4` / `FAT32` / `exFAT` / `NTFS3`), and USB Ethernet / 4G-5G tethering backup WAN support |
 | `voip-fxs-pcm` | Optional (disabled by default) VoIP FXS/PCM stack (AN7581 ASoC PCM module + `baresip-core`) |
 
 ### 4 Steps to Add a Board on an Existing SoC
@@ -125,12 +125,12 @@ DROS composes declarative YAML layers: **`targets/` (SoC BSP) + `features/` (plu
 
 | Domain | Component | Config Path |
 | :--- | :--- | :--- |
-| Interface naming / L2 / L3 / VLAN | `systemd-udevd` + `systemd-networkd` | `/etc/systemd/network/` |
-| Firewall & hardware offload | `nftables` | `/etc/nftables.conf` |
+| Interface naming / L2 / L3 / VLAN / LAN DHCPv4 & RA | `systemd-udevd` + `systemd-networkd` | `/etc/systemd/network/` |
+| Firewall & hardware offload | `nftables` | `/etc/nftables.conf`, `/etc/nftables.d/` |
 | PPPoE dialing | `ppp` (`pppd`) | `/etc/ppp/peers/` |
-| LAN DHCPv4 / DNS | `dnsmasq-base` | `/etc/dnsmasq.conf`, `/etc/dnsmasq.d/` |
-| Wi-Fi 6 AP (HG5585F only) | `hostapd` | `/etc/hostapd/hostapd.conf` |
-| xPON line config (OMCI / OAM) | `airoha-pond` + `ponctl` | `/etc/pon/pon.conf` |
+| LAN DNS cache & forwarder | `dnsmasq-base` (`dnsmasq.service`) | `/etc/dnsmasq.conf`, `/etc/dnsmasq.d/` |
+| Wi-Fi 6 AP (HG5585F only, off by default) | `hostapd` (`hostapd@wlan0` / `wlan1`) | `/etc/hostapd/wlan0.conf`, `wlan1.conf` (`.example` templates included) |
+| Airoha xPON line config (OMCI / OAM) | `airoha-pond` + `ponctl` | `/etc/airoha-pon/pon.conf` |
 | Upgrade preserve whitelist | `fit-sysupgrade` / `initramfs-overlay-ubi` | `/etc/sysupgrade.conf` |
 | VoIP SIP endpoint (optional) | `baresip-core` | `/etc/baresip/` |
 

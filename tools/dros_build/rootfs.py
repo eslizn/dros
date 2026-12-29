@@ -21,6 +21,17 @@ from dros_build.models import ResolvedBoard
 DEBIAN_KEYRING = Path("/usr/share/keyrings/debian-archive-keyring.gpg")
 NPU_FW_WIRED = "airoha-en7581-npu-firmware"
 NPU_FW_MT7916 = "airoha-en7581-mt7916-npu-firmware"
+KNOWN_LOCAL_DROS_PACKAGES = frozenset(
+    {
+        NPU_FW_WIRED,
+        NPU_FW_MT7916,
+        "airoha-pon-modules",
+        "airoha-mt76-modules",
+        "airoha-pon-userspace",
+        "initramfs-overlay-ubi",
+        "fit-ubi-upgrade",
+    }
+)
 MT7916_KEEP_FILES = ("mt7916_wa.bin", "mt7916_wm.bin", "mt7916_rom_patch.bin")
 ENABLE_SERVICES = (
     "systemd-networkd.service",
@@ -132,6 +143,12 @@ def select_board_packages(
             if cand not in seen_local:
                 local_debs.append(cand)
                 seen_local.add(cand)
+        elif pkg in KNOWN_LOCAL_DROS_PACKAGES:
+            raise FileNotFoundError(
+                f"Required local DROS .deb package '{pkg}' not found in "
+                f"{kernel_deb_dir} or {userspace_deb_dir} (run 'dros_build build kernel' "
+                "and 'dros_build build packages' first)"
+            )
         else:
             apt_packages.append(pkg)
 
@@ -343,11 +360,15 @@ def _render_customize_script(
             ]
         )
 
-    services_arg = " ".join(q(svc) for svc in ENABLE_SERVICES)
+    resolved_services: list[str] = list(ENABLE_SERVICES)
+    for svc in board.enable_services:
+        if svc not in resolved_services:
+            resolved_services.append(svc)
+    services_arg = " ".join(q(svc) for svc in resolved_services)
     lines.extend(
         [
             "",
-            "# 9. Enable core router services.",
+            "# 9. Enable core and board-feature router services.",
             f'chroot "$ROOT" systemctl enable {services_arg}',
             "",
             "# 10. Rebuild compact XZ initramfs, extract it, and drop /boot blobs from SquashFS.",
@@ -369,7 +390,7 @@ def _render_customize_script(
             '  printf "ERROR: forbidden /usr/bin/python* present in target rootfs\\n" >&2',
             "  exit 1",
             "fi",
-            'for forbidden in /etc/dros /etc/config /etc/board.json; do',
+            'for forbidden in /etc/dros /etc/config /etc/board.json /etc/pon; do',
             '  if [ -e "$ROOT$forbidden" ]; then',
             '    printf "ERROR: forbidden path %s present in target rootfs\\n" "$forbidden" >&2',
             "    exit 1",
@@ -381,7 +402,12 @@ def _render_customize_script(
             "  exit 1",
             "fi",
             "",
-            "# 12. Enforce 01nodoc trim & clean caches, temporary files, and logs.",
+            "# 12. Sanitize build-host /etc/resolv.conf, enforce 01nodoc trim, and clean caches.",
+            'cat >"$ROOT/etc/resolv.conf" <<\'EOF\'',
+            "# Populated dynamically by pppd (usepeerdns) or "
+            "systemd-networkd (networkd-resolvconf).",
+            "# Static upstream resolvers may also be configured here or in /etc/dnsmasq.d/*.conf.",
+            "EOF",
             'find "$ROOT/usr/share/doc" -type f ! -name copyright -delete 2>/dev/null || true',
             'find "$ROOT/usr/share/doc" -mindepth 2 -type d -empty -delete 2>/dev/null || true',
             'rm -rf "$ROOT"/usr/share/man/* "$ROOT"/usr/share/info/* '

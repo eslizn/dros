@@ -50,7 +50,7 @@ To scale cleanly from `Airoha AN7581` to future platforms such as `AN7583`, `Rea
 
 ## 3. Boot Chain: Standard Debian `initramfs-tools` + Mainline `ubiblock`
 
-`uboot-an758x` Web Recovery (`net/lwip/httpd.c`) writes an uploaded `.itb` to a staging `fit.new` UBI volume, atomically renames it to `fit`, executes ``ubi read $loadaddr fit && bootm $loadaddr`` on boot, and ensures a dynamic `rootfs_data` volume exists (consuming all remaining free space on initial creation).
+`uboot-an758x` Web Recovery (`net/lwip/httpd.c`) writes an uploaded `.itb` to a staging `fit.new` UBI volume, atomically renames it to `fit`, executes `ubi read $loadaddr fit && bootm $loadaddr` on boot, and ensures a dynamic `rootfs_data` volume exists (consuming all remaining free space on initial creation).
 
 DROS reuses this contract verbatim while replacing OpenWrt's out-of-tree `fitblk` driver with standard Debian `initramfs-tools`:
 
@@ -92,13 +92,13 @@ Debian run-init -> /sbin/init (/lib/systemd/systemd, PID 1)
 
 | Domain | Software | Standard Path | Design Notes |
 | :--- | :--- | :--- | :--- |
-| Fixed interface naming | `systemd-udevd` + DSA | `/etc/systemd/network/10-*.link` | `lan2..4` named by DTS `label`; `lan1` (`gdm4`) and `pon0` (`gdm2`) bound via `.link` driver path |
-| Bridge / IP / VLAN / DHCPv6-PD | `systemd-networkd` | `/etc/systemd/network/*.{netdev,network}` | `br-lan` sets `MACAddressPolicy=none` to match hardware switch MAC |
-| PPPoE dialing | `ppp` (`pppd`) | `/etc/ppp/peers/provider` | Uses standard `pon`/`poff` and `systemd` units |
-| Firewall & offload | `nftables` | `/etc/nftables.conf` | `flowtable` with `flags offload` drives Airoha NPU PPE and MT7916 WED |
-| LAN DHCPv4 / DNS | `dnsmasq-base` | `/etc/dnsmasq.conf`, `/etc/dnsmasq.d/` | `systemd-resolved` is excluded to avoid port 53 conflicts |
-| Wi-Fi 6 AP (HG5585F) | `hostapd` | `/etc/hostapd/hostapd.conf` | Uses `pbs05/mt76` with `wed_enable=Y npu_enable=1` |
-| xPON control agent | `airoha-pond` + `ponctl` | `/etc/pon/pon.conf` | Small 5-line `--config` patch replaces OpenWrt's `/etc/config/pon` |
+| Fixed interface naming | `systemd-udevd` + DSA | `/etc/systemd/network/1*.link` | `lan2..4` named by DTS `label`; `gdm1` (`offload-airoha-ppe`), `pon0` (`pon-airoha-xpon`), and `lan1` (`phy-maxlinear-gpy211`) matched per feature via `OF_FULLNAME`, `wlan*` via `Type=wlan`, all with `MACAddressPolicy=none` |
+| Bridge / IP / VLAN / LAN DHCPv4 & RA | `systemd-networkd` | `/etc/systemd/network/*.{netdev,network}` | `br-lan` enforces `MACAddressPolicy=none` and enables `DHCPServer=yes` + `IPv6SendRA=yes` advertising the router as DNS |
+| PPPoE dialing | `ppp` (`pppd`) | `/etc/ppp/peers/provider` | Uses standard `pon`/`poff` and `usepeerdns` upstream DNS sync |
+| Firewall & offload | `nftables` | `/etc/nftables.conf`, `/etc/nftables.d/*.nft` | `flowtable` (`flags offload`) drives Airoha NPU PPE/WED; `pon0` is injected conditionally by `10-pon0.nft`, with PPPoE TCP MSS clamping and DHCPv6 client input rules |
+| LAN DNS cache & forwarder | `dnsmasq-base` (`dnsmasq.service`) | `/etc/dnsmasq.conf`, `/etc/dnsmasq.d/` | DNS-only on `br-lan`/`lo` port 53 (DHCP disabled); auto-syncs upstream DNS via `networkd-resolvconf` and `pppd`; `systemd-resolved` excluded |
+| Wi-Fi 6 AP (HG5585F) | `hostapd` (`hostapd@wlan0`/`wlan1`) | `/etc/hostapd/wlan{0,1}.conf` (`.example` templates) | Radios stay off by default for security; uses official `openwrt/mt76` (+ local AN7581 NPU/WED patches) with `wed_enable=Y npu_enable=1` |
+| Airoha xPON control agent | `airoha-pond` + `ponctl` | `/etc/airoha-pon/pon.conf` | Conditionally installed & auto-enabled (`airoha-pond@line0` with platform device check) by `pon-airoha-xpon`; 5-line `--config` patch avoids occupying generic `/etc/pon/` |
 | Upgrade whitelist | `initramfs-overlay-ubi` | `/etc/sysupgrade.conf` | Extra paths preserved across firmware upgrades |
 | SSH management | `openssh-server` | `/etc/ssh/sshd_config.d/` | Full SFTP and modern public-key authentication |
 | VoIP (optional) | `baresip-core` | `/etc/baresip/` | Pairs with the `an7581-pcm` ALSA sound card |
@@ -119,13 +119,13 @@ Debian run-init -> /sbin/init (/lib/systemd/systemd, PID 1)
 
 ## 5. Five Runtime Pitfalls & Hardening Measures
 
-### 5.1 Two-Stage PON Startup Sequence
-Upstream `airoha-pond` handles OMCI/OAM frames only; it does not set the kernel optical mode or program the PLOAM serial number. `airoha-pond@.service` therefore runs in two strict stages:
-1. `ExecStartPre=/usr/libexec/pon-line-init %i`: reads the line section from `/etc/pon/pon.conf` and executes:
+### 5.1 Two-Stage PON Startup Sequence & Conditional Enablement
+Upstream `airoha-pond` handles OMCI/OAM frames only; it does not set the kernel optical mode or program the PLOAM serial number. The `pon-airoha-xpon` feature automatically enables `airoha-pond@line0.service` per board (guarded by `ConditionPathExists=/sys/bus/platform/devices/1fb64000.ethernet` so non-PON environments such as QEMU skip cleanly with zero failed units) and runs in two strict stages:
+1. `ExecStartPre=/usr/libexec/pon-line-init %i`: reads the line section from `/etc/airoha-pon/pon.conf`, waits for netdevs, and executes:
    - `ponctl --device <pon_dev> mode set <mode>`
    - `ponctl --device <pon_dev> identity set --serial <sn> --registration-id <regid>`
    - `ip link set <omci0|oam0> up`
-2. `ExecStart=/usr/sbin/airoha-pond --config /etc/pon/pon.conf --line %i`
+2. `ExecStart=/usr/sbin/airoha-pond --config /etc/airoha-pon/pon.conf --line %i`
 
 ### 5.2 Protecting Native `br-lan` MAC (Preventing PPE Offload Failure)
 On `HG5382A`, `gdm1`, `gdm4` (`lan1`), and `gdm2` (`pon0`) share the base MAC from `factory` NVMEM. `systemd-networkd` defaults to `MACAddressPolicy=persistent` (synthesizing a hash MAC from `machine-id`), which breaks Airoha PPE L2/L3 flowtable matching. `20-br-lan.netdev` enforces:
@@ -137,18 +137,18 @@ Kind=bridge
 MACAddressPolicy=none
 ```
 
-### 5.3 Dynamic Wireless Flowtable Enrollment (Avoiding Boot-Order Failure)
-Linux `nf_flow_table` requires every interface in `devices = { ... }` to exist when rules load. At boot time, `nftables.service` runs before `hostapd` creates `wlan0`/`wlan1`, so listing them statically breaks the entire ruleset:
-- `/etc/nftables.conf` statically declares only wired interfaces: `devices = { pon0, lan1, lan2, lan3, lan4 };`.
-- The `wifi-mt7916-wed` feature ships `/usr/libexec/nft-flowtable-wlan-hook`, invoked by `hostapd` `ExecStartPost=`, which dynamically adds `wlan0`/`wlan1` into the hardware flowtable.
+### 5.3 Feature-Decoupled `nftables` Flowtable & Dynamic Wireless Enrollment
+At boot time, `nftables.service` runs before `hostapd` creates `wlan0`/`wlan1`, and non-PON boards must not hardcode `pon0`:
+- `/etc/nftables.conf` decouples board interfaces through `/etc/nftables.d/*.nft`: `router-core` defaults to `{ wan, lan1, lan2, lan3, lan4 }`, while `pon-airoha-xpon` ships `10-pon0.nft` redefining it to `{ pon0, lan1, lan2, lan3, lan4 }`.
+- The `wifi-mt7916-wed` feature ships `/usr/libexec/nft-flowtable-wlan-hook`, invoked automatically via `hostapd` / `hostapd@` `ExecStartPost=` drop-ins to discover and enroll active wireless VAPs into the hardware flowtable.
 
 ### 5.4 Reliability on Battery-less (No-RTC) Devices
 - **Clock continuity**: Ships Debian `fake-hwclock` plus `systemd-timesyncd` so cold boots do not reset to 1970 and break HTTPS APT certificate validation.
 - **Hardware watchdog**: Configures `RuntimeWatchdogSec=30s` in `/etc/systemd/system.conf.d/00-watchdog.conf` for unattended recovery.
-- **No port 53 conflict**: Excludes `systemd-resolved` so `dnsmasq` owns UDP/TCP 53 cleanly.
+- **Clean port 53 division**: Excludes `systemd-resolved`; `systemd-networkd` handles `br-lan` addressing, DHCPv4, and IPv6 RA while `dnsmasq.service` (`dnsmasq-base`) serves DNS caching/forwarding on `br-lan`/`lo` port 53 with zero extra package bloat.
 
 ### 5.5 Headless First-Boot Network & SSH Security Policy
-- **Default LAN**: `br-lan` is configured as `192.168.1.1/24` with `systemd-networkd`'s built-in `DHCPServer=yes` so devices are reachable immediately after flashing without a serial cable.
+- **Default LAN**: `br-lan` is configured as `192.168.1.1/24` with `systemd-networkd` DHCPv4 / IPv6 RA advertising local `dnsmasq` as the DNS resolver so devices work out of the box without a serial cable.
 - **SSH provisioning**:
   - When `SSH_AUTHORIZED_KEYS` is supplied at build time, keys are installed into `root`'s `authorized_keys` and password auth is disabled via `/etc/ssh/sshd_config.d/10-dros-auth.conf`.
   - Without keys, root starts with an empty password and mandatory first-login rotation. Use an isolated LAN; see the operations guide.

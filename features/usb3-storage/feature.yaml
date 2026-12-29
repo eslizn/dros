@@ -1,10 +1,37 @@
 apiVersion: dros.io/v1alpha1
 kind: Feature
 id: usb3-storage
-description: "USB 3.0 host controller and removable storage support."
+description: "USB 3.0 host controller, removable storage (FAT/exFAT/NTFS3), and USB Ethernet/4G-5G tethering backup WAN support."
 packages: []
 kconfig_fragment: |
   CONFIG_USB_XHCI_HCD=m
   CONFIG_USB_XHCI_MTK=m
   CONFIG_PHY_AIROHA_AN7581_USB=m
   CONFIG_USB_STORAGE=m
+  CONFIG_FAT_FS=m
+  CONFIG_VFAT_FS=m
+  CONFIG_EXFAT_FS=m
+  CONFIG_NTFS3_FS=m
+  # CONFIG_NTFS3_64BIT_CLUSTER is not set
+  # CONFIG_NTFS3_LZX_XPRESS is not set
+  CONFIG_NLS_UTF8=m
+  CONFIG_USB_NET_DRIVERS=m
+  CONFIG_USB_RTL8152=m
+  CONFIG_USB_USBNET=m
+  CONFIG_USB_NET_CDCETHER=m
+  CONFIG_USB_NET_CDC_NCM=m
+  CONFIG_USB_NET_RNDIS_HOST=m
+  # CONFIG_USB_PEGASUS is not set
+  # CONFIG_USB_RTL8150 is not set
+  # CONFIG_USB_LAN78XX is not set
+  # CONFIG_USB_NET_AX8817X is not set
+  # CONFIG_USB_NET_AX88179_178A is not set
+  # CONFIG_USB_NET_DM9601 is not set
+  # CONFIG_USB_NET_SR9800 is not set
+  # CONFIG_USB_NET_SMSC75XX is not set
+  # CONFIG_USB_NET_SMSC95XX is not set
+  # CONFIG_USB_NET_NET1080 is not set
+  # CONFIG_USB_NET_PLUSB is not set
+  # CONFIG_USB_NET_MCS7830 is not set
+  # CONFIG_USB_NET_CDC_SUBSET is not set
+  # CONFIG_USB_NET_ZAURUS is not set

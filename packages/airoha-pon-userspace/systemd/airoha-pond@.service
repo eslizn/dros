@@ -1,14 +1,17 @@
 [Unit]
 Description=Airoha xPON OMCI/OAM protocol daemon (%i)
-After=systemd-udevd.service network-pre.target
+Wants=systemd-modules-load.service systemd-udev-trigger.service
+After=systemd-modules-load.service systemd-udevd.service systemd-udev-trigger.service network-pre.target
 Before=network.target
-ConditionPathExists=/etc/pon/pon.conf
+ConditionPathExists=/etc/airoha-pon/pon.conf
+ConditionPathExists=/sys/bus/platform/devices/1fb64000.ethernet
 
 [Service]
 Type=simple
 RuntimeDirectory=airoha-pond
 ExecStartPre=/usr/libexec/pon-line-init %i
-ExecStart=/usr/sbin/airoha-pond --config /etc/pon/pon.conf --line %i
+ExecStart=/usr/sbin/airoha-pond --config /etc/airoha-pon/pon.conf --line %i
+ExecStopPost=-/bin/rm -f /run/airoha-pond.%i.sock
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes

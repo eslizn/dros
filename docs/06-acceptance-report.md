@@ -4,7 +4,7 @@
 
 > **验收日期**：2026-12-28（含优化轮全矩阵复验）
 > **验收结论**：**全部 4 道端到端验收门禁（Gate 1–4）100% 通过（6/6 生产 FIT `.itb` 镜像 + 双发行版自动化 QEMU 验收）**。
-> **内核基线**：Linux `6.18.67-dros-an7581`（`arm64`，294 枚三层零偏移补丁，单一内核 `.deb` 跨 Debian 12 `bookworm` 与 Debian 13 `trixie` 复用）。
+> **内核基线（M1 验收快照）**：Linux `6.18.67-dros-an7581`（`arm64`，294 枚三层零偏移补丁，单一内核 `.deb` 跨 Debian 12 `bookworm` 与 Debian 13 `trixie` 复用）。*注：本报告记录 M1 初始全量 6 镜像基线快照；当前仓库 `upstreams.lock.yaml` 已随 `latest-lts` 流水线演进至 Linux `6.18.71-dros-an7581` 并切换为直接追踪官方 `openwrt/mt76`（`467ae2e3f190`）与 `linux-firmware`（`20261224`），均通过 Gate 1–4 复验。*
 > **验证记录目录**：`build/verify/`（`gate1/audit-final.txt`、`gate2/audit.txt`、`gate2/userspace-final.txt`、`gate3/audit-final.txt`、`qemu-trixie-hg5382a/qemu-console.log`、`qemu-bookworm-hg5585f-ct/qemu-console.log`）。
 
 ---
@@ -134,7 +134,7 @@
 - `qemu-aarch64-static -L /usr/aarch64-linux-gnu` 执行结果：
   - `airoha-pond --help` -> `Usage: airoha-pond [--config PATH] --line NAME`
   - `ponctl --help` -> 完整列出 `list / status / control / identity / mode / data-path`
-  - `airoha-pond --config etc/pon/pon.conf --line line0` -> `PON agent selected OMCI: line=line0 interface=omci0 mode=driver-default`
+  - `airoha-pond --config etc/airoha-pon/pon.conf --line line0` -> `PON agent selected OMCI: line=line0 interface=omci0 mode=driver-default`
 
 ---
 
@@ -157,8 +157,8 @@
 
 对每份 `.itb` 按 `fdtget` 读取的 `/images/rootfs` `data-position` / `data-size`（均严格 4096 B 对齐）直接提取 SquashFS 并解包验证：
 
-- **禁项清零**：零 `/usr/bin/python*`、零 `/etc/dros`、零 `/etc/config`、零 `/etc/board.json`、`systemd-resolved` 未安装、`dpkg --audit` 为空、`/boot/{vmlinuz,initrd.img}-*` 已剔除、`/var/cache/apt/archives/*.deb` 已清空。
-- **FHS 与加固项齐备**：`/etc/pon/pon.conf`、`/etc/nftables.conf`（使用内置 `icmpv6`）、`/etc/systemd/network/20-br-lan.netdev`（含 `MACAddressPolicy=none`）、`01nodoc`、`02compress-indexes`、`00-hold-kernel`（锁定 `linux-image-* linux-headers-* airoha-pon-modules airoha-pon-modules-* airoha-mt76-modules airoha-mt76-modules-* initramfs-overlay-ubi`）、`/etc/image-id`、`/usr/sbin/airoha-pond`、`/usr/sbin/ponctl`、`/usr/sbin/fit-sysupgrade`（含 `ubirename` 原子交换、`--rollback` 与 `retry_ubi_cmd`）、`/usr/bin/login`、`/usr/sbin/ubirename`、`overlay-ubi`（含 `ubi_has_staging_reserve` 与 `overlay_dir_is_empty` 满盘自动缩容）全部存在。
+- **禁项清零**：零 `/usr/bin/python*`、零 `/etc/dros`、零 `/etc/config`、零 `/etc/board.json`、零 `/etc/pon`、`systemd-resolved` 未安装、`dpkg --audit` 为空、`/boot/{vmlinuz,initrd.img}-*` 已剔除、`/var/cache/apt/archives/*.deb` 已清空。
+- **FHS 与加固项齐备**：`/etc/airoha-pon/pon.conf`、`/etc/dnsmasq.conf`、`/etc/nftables.conf`（及 `/etc/nftables.d/10-pon0.nft`）、`/etc/systemd/network/20-br-lan.netdev`（含 `MACAddressPolicy=none`）、`01nodoc`、`02compress-indexes`、`00-hold-kernel`（锁定 `linux-image-* linux-headers-* airoha-pon-modules airoha-pon-modules-* airoha-mt76-modules airoha-mt76-modules-* initramfs-overlay-ubi`）、`/etc/image-id`、`/usr/sbin/airoha-pond`、`/usr/sbin/ponctl`、`/usr/sbin/fit-sysupgrade`（含 `ubirename` 原子交换、`--rollback` 与 `retry_ubi_cmd`）、`/usr/bin/login`、`/usr/sbin/ubirename`、`overlay-ubi`（含 `ubi_has_staging_reserve` 与 `overlay_dir_is_empty` 满盘自动缩容）全部存在。
 - **按板分流精确匹配**：
   - `hg5382a`（`trixie` / `bookworm`）：仅含 `en7581_npu_{data,rv32}.bin`；无 `MT7916` 固件、无 `mediatek/` 目录、无 `hostapd`、无 `mt7915e.ko`。
   - `hg5585f-ct` / `hg5585f-cu`（`trixie` / `bookworm`）：仅含 `en7581_MT7916_npu_{data,rv32}.bin` + 精确 3 个 `mediatek/mt7916_{rom_patch,wa,wm}.bin` + `hostapd` + `updates/airoha-mt76/mt7915e.ko`。

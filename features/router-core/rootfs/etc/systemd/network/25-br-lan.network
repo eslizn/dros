@@ -1,4 +1,5 @@
-# Headless-safe default LAN subnet with DHCPv4 server enabled out of the box.
+# Headless-safe default LAN subnet with DHCPv4 + IPv6 RA enabled out of the box.
+# DNS queries to 192.168.1.1 / link-local IPv6 are answered by dnsmasq.service (dnsmasq-base).
 [Match]
 Name=br-lan
 
@@ -14,3 +15,7 @@ PoolOffset=100
 PoolSize=100
 EmitDNS=yes
 DNS=_server_address
+
+[IPv6SendRA]
+EmitDNS=yes
+DNS=_link_local

@@ -16,9 +16,10 @@ fix_ownership() {
 
     for path in \
         /workspace/out \
+        /workspace/build/sources \
+        /workspace/build/kernel \
         /workspace/build/debs \
         /workspace/build/userspace \
-        /workspace/build/kernel/artifacts \
         /workspace/build/.cargo-registry \
         /workspace/build/.cargo-git; do
         if [ -e "${path}" ]; then

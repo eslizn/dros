@@ -238,6 +238,13 @@ def test_kernel_kconfig_invariants_and_patch_ordering(tmp_path: Path) -> None:
         "CONFIG_NET_MEDIATEK_WED_COMMON=y",
         "CONFIG_PCS_AIROHA_AN7581=y",
         "CONFIG_NFT_FLOW_OFFLOAD=y",
+        "CONFIG_NFT_FIB_INET=y",
+        "CONFIG_WIREGUARD=m",
+        "CONFIG_USB_RTL8152=m",
+        "CONFIG_USB_NET_CDCETHER=m",
+        "CONFIG_USB_NET_CDC_NCM=m",
+        "CONFIG_USB_NET_RNDIS_HOST=m",
+        "CONFIG_NTFS3_FS=m",
         "CONFIG_MTD_NAND_NANDSIM=m",
         "CONFIG_DEBUG_INFO_NONE=y",
         "# CONFIG_CRYPTO_DEV_SAFEXCEL is not set",
@@ -859,6 +866,396 @@ def test_direct_upstreams_internalized_tools_and_release_tag_check(tmp_path: Pat
     assert fw_entries[0]["status"] == "up-to-date"
     assert fw_entries[0]["remote_tag"] == "20261224"
     assert chk["kernel_upstreams"][0]["update_available"] is False
+
+
+def test_pon_line_init_awk_parser_handles_overlapping_unquoted_values(tmp_path: Path) -> None:
+    import os
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log_file = tmp_path / "calls.log"
+    for tool in ("ponctl", "ip"):
+        stub = bin_dir / tool
+        stub.write_text(
+            f'#!/bin/sh\nprintf "{tool} %s\\n" "$*" >>"{log_file}"\n',
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+
+    conf = tmp_path / "pon.conf"
+    # Values intentionally overlap substrings of "option" and the option keys ("dev", "reg", "line")
+    conf.write_text(
+        "# Test config\n"
+        "config xpon line\n"
+        "\toption device dev # trailing comment\n"
+        "\toption mode epon-10g-10g\n"
+        "\toption serial_number ser\n"
+        "\toption registration_id reg\n\n"
+        "config oam line_oam\n"
+        "\toption line line\n"
+        "\toption device 'oam0'\n",
+        encoding="utf-8",
+    )
+
+    env = os.environ.copy()
+    env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+    env["PON_CONF_FILE"] = str(conf)
+    env["PON_SKIP_NETDEV_WAIT"] = "1"
+    script = REPO_ROOT / "packages/airoha-pon-userspace/libexec/pon-line-init"
+    subprocess.run(["sh", str(script), "line"], env=env, check=True)
+
+    calls = log_file.read_text(encoding="utf-8").splitlines()
+    assert calls == [
+        "ponctl --device dev mode set epon-10g-10g",
+        "ponctl --device dev identity set --serial ser --registration-id reg",
+        "ip link set oam0 up",
+    ]
+
+
+def test_overlay_ubi_preserve_directories_and_uboot_apt_synthesis(tmp_path: Path) -> None:
+    rom = tmp_path / "rom"
+    overlay = tmp_path / "overlay"
+    upper = overlay / "upper"
+    (rom / "etc").mkdir(parents=True)
+    (rom / "var/lib/dpkg").mkdir(parents=True)
+    (rom / "etc/image-id").write_text("v2-image\n", encoding="utf-8")
+    (rom / "etc/sysupgrade.conf").write_text(
+        "/etc/ssh/\n/var/lib/custom-dir/\n/var/backups/apt-manual.list\n",
+        encoding="utf-8",
+    )
+    (rom / "var/lib/dpkg/status").write_text(
+        "Package: systemd\nStatus: install ok installed\n\n",
+        encoding="utf-8",
+    )
+
+    (upper / "etc/ssh").mkdir(parents=True)
+    (upper / "etc/ssh/ssh_host_ed25519_key").write_text("secret-key\n", encoding="utf-8")
+    (upper / "var/lib/custom-dir").mkdir(parents=True)
+    (upper / "var/lib/custom-dir/state.txt").write_text("keep-me\n", encoding="utf-8")
+    (upper / "usr/bin").mkdir(parents=True)
+    (upper / "usr/bin/stale").write_text("purge-me\n", encoding="utf-8")
+    (upper / ".base-image-id").write_text("v1-image\n", encoding="utf-8")
+
+    # Simulate direct U-Boot Web Recovery upgrade where fit-sysupgrade did not run beforehand.
+    (upper / "var/lib/dpkg").mkdir(parents=True)
+    (upper / "var/lib/apt").mkdir(parents=True)
+    (upper / "var/lib/dpkg/status").write_text(
+        "Package: systemd\nStatus: install ok installed\n\n"
+        "Package: tcpdump\nStatus: install ok installed\n\n"
+        "Package: libpcap0.8\nStatus: install ok installed\n\n",
+        encoding="utf-8",
+    )
+    (upper / "var/lib/apt/extended_states").write_text(
+        "Package: libpcap0.8\nArchitecture: arm64\nAuto-Installed: 1\n\n",
+        encoding="utf-8",
+    )
+
+    overlay_script = (
+        REPO_ROOT / "packages/initramfs-overlay-ubi/scripts/local-bottom/overlay-ubi"
+    ).read_text(encoding="utf-8")
+    fn_body = overlay_script.split("preserve_sysupgrade_paths()", 1)[1].split("\nmain()", 1)[0]
+    helper = tmp_path / "reconcile.sh"
+    helper.write_text("preserve_sysupgrade_paths()" + fn_body + "\n", encoding="utf-8")
+
+    subprocess.run(
+        [
+            "sh",
+            "-eu",
+            "-c",
+            f'. "{helper}"; reconcile_upper_version "{rom}" "{overlay}"',
+        ],
+        check=True,
+    )
+
+    assert (upper / ".base-image-id").read_text(encoding="utf-8").strip() == "v2-image"
+    assert (upper / "etc/ssh/ssh_host_ed25519_key").read_text(encoding="utf-8") == "secret-key\n"
+    assert not (upper / "etc/ssh/ssh").exists(), "Overlapping /etc/ssh/ must not nest ssh/ssh"
+    assert (upper / "var/lib/custom-dir/state.txt").read_text(encoding="utf-8") == "keep-me\n"
+    assert not (upper / "usr/bin/stale").exists()
+    apt_backup = (upper / "var/backups/apt-manual.list").read_text(encoding="utf-8").splitlines()
+    assert apt_backup == ["tcpdump"]
+
+
+def test_sync_detects_already_applied_patch_and_kmod_manifest_sync(tmp_path: Path) -> None:
+    import shutil
+
+    import yaml
+
+    from dros_build.sync import _apply_and_refresh
+
+    tree = tmp_path / "kernel"
+    _make_git_repo_with_file(tree, "hello.txt", "line1\nline2-patched\nline3\n")
+    src_patch = tmp_path / "001-upstreamed.patch"
+    src_patch.write_text(
+        "From: Dev <dev@example.com>\nSubject: [PATCH] demo\n\n---\n"
+        "diff --git a/hello.txt b/hello.txt\n"
+        "--- a/hello.txt\n+++ b/hello.txt\n"
+        "@@ -1,3 +1,3 @@\n line1\n-line2\n+line2-patched\n line3\n",
+        encoding="utf-8",
+    )
+    dst_patch = tmp_path / "out.patch"
+    mode = _apply_and_refresh(tree, src_patch, dst_patch, "deadbeef", "backport/001.patch")
+    assert mode == "already_applied"
+    assert not dst_patch.exists()
+
+    repo_copy = tmp_path / "dros"
+    shutil.copytree(
+        REPO_ROOT,
+        repo_copy,
+        ignore=shutil.ignore_patterns(
+            ".git", "__pycache__", "build", "out", ".pytest_cache", ".ruff_cache"
+        ),
+    )
+    configure_kernel_tracking(
+        repo_copy,
+        channel="pinned",
+        target_version="6.18.99",
+        sync_lock=True,
+        releases_payload=_SAMPLE_RELEASES,
+        sha256_override="b" * 64,
+    )
+    assert validate_repo(repo_copy) == []
+    for kmod_pkg in ("airoha-pon-modules", "airoha-mt76-modules"):
+        data = yaml.safe_load(
+            (repo_copy / "packages" / kmod_pkg / "package.yaml").read_text(encoding="utf-8")
+        )
+        assert data["version"] == "6.18.99-1"
+        assert "linux-image-6.18.99-dros-an7581" in data["depends"]
+
+    # Mutate board DTB to a non-existent DTS and verify validate_repo catches it.
+    hg_yaml = repo_copy / "boards/fiberhome/hg5382a/board.yaml"
+    hg_data = yaml.safe_load(hg_yaml.read_text(encoding="utf-8"))
+    hg_data["boot"]["dtb"] = "an7581-nonexistent-board.dtb"
+    hg_yaml.write_text(yaml.safe_dump(hg_data, sort_keys=False), encoding="utf-8")
+    errs = validate_repo(repo_copy)
+    assert any("no matching DTS" in e for e in errs)
+
+
+def test_select_board_packages_fails_fast_on_missing_local_deb(tmp_path: Path) -> None:
+    boards = load_all_boards(REPO_ROOT)
+    suite_cfg = _load_suite_yaml(REPO_ROOT, "trixie")
+    k_debs = tmp_path / "k"
+    u_debs = tmp_path / "u"
+    k_debs.mkdir()
+    u_debs.mkdir()
+    _make_fake_deb(
+        k_debs / "linux-image-6.18.71-dros-an7581.deb",
+        "linux-image-6.18.71-dros-an7581",
+    )
+    with pytest.raises(FileNotFoundError, match="Required local DROS .deb package"):
+        select_board_packages(
+            boards["fiberhome_hg5382a"],
+            suite_cfg,
+            kernel_deb_dir=k_debs,
+            userspace_deb_dir=u_debs,
+            kernel_stream="6.18",
+            include_sudo=True,
+        )
+
+
+def test_network_of_fullname_links_forwarding_sysctl_and_hostapd_hook() -> None:
+    gdm1_link = (
+        REPO_ROOT / "features/offload-airoha-ppe/rootfs/etc/systemd/network/10-gdm1-conduit.link"
+    ).read_text(encoding="utf-8")
+    gdm2_link = (
+        REPO_ROOT / "features/pon-airoha-xpon/rootfs/etc/systemd/network/10-pon0-gdm2.link"
+    ).read_text(encoding="utf-8")
+    gdm4_link = (
+        REPO_ROOT / "features/phy-maxlinear-gpy211/rootfs/etc/systemd/network/10-lan1-gdm4.link"
+    ).read_text(encoding="utf-8")
+    wlan_link = (
+        REPO_ROOT / "features/wifi-mt7916-wed/rootfs/etc/systemd/network/12-wlan-mt7916.link"
+    ).read_text(encoding="utf-8")
+    assert not (
+        REPO_ROOT / "features/router-core/rootfs/etc/systemd/network/10-pon0-gdm2.link"
+    ).exists()
+    assert not (
+        REPO_ROOT / "features/router-core/rootfs/etc/systemd/network/10-gdm1-conduit.link"
+    ).exists()
+    assert "Property=OF_FULLNAME=*/ethernet@1" in gdm1_link
+    assert "Property=OF_FULLNAME=*/ethernet@2" in gdm2_link
+    assert "Property=OF_FULLNAME=*/ethernet@4" in gdm4_link
+    assert "Type=wlan" in wlan_link
+    assert "NamePolicy=keep kernel" in wlan_link
+    for link_txt in (gdm1_link, gdm2_link, gdm4_link, wlan_link):
+        assert "MACAddressPolicy=none" in link_txt
+        assert "Property=ID_NET_NAME_PATH" not in link_txt
+
+    sysctl_txt = (
+        REPO_ROOT / "features/router-core/rootfs/etc/sysctl.d/20-router-forwarding.conf"
+    ).read_text(encoding="utf-8")
+    assert "net.ipv4.ip_forward = 1" in sysctl_txt
+    assert "net.ipv6.conf.all.forwarding = 1" in sysctl_txt
+
+    nft_txt = (REPO_ROOT / "features/router-core/rootfs/etc/nftables.conf").read_text(
+        encoding="utf-8"
+    )
+    nft_rules = "\n".join(
+        line for line in nft_txt.splitlines() if not line.lstrip().startswith("#")
+    )
+    assert 'include "/etc/nftables.d/*.nft"' in nft_rules
+    assert "pon0" not in nft_rules
+    assert "udp sport 547 udp dport 546 accept" in nft_rules
+    assert "tcp flags syn tcp option maxseg size set rt mtu" in nft_txt
+    assert "meta l4proto { tcp, udp } ct state established flow add @f" in nft_txt
+
+    pon_nft = (
+        REPO_ROOT / "features/pon-airoha-xpon/rootfs/etc/nftables.d/10-pon0.nft"
+    ).read_text(encoding="utf-8")
+    assert "redefine FLOWTABLE_DEVS = { pon0, lan1, lan2, lan3, lan4 }" in pon_nft
+
+    dropin = (
+        REPO_ROOT
+        / "features/wifi-mt7916-wed/rootfs/etc/systemd/system"
+        / "hostapd.service.d/10-nft-flowtable-offload.conf"
+    )
+    assert dropin.is_file()
+    assert "/usr/libexec/nft-flowtable-wlan-hook" in dropin.read_text(encoding="utf-8")
+
+    hostapd_dir = REPO_ROOT / "features/wifi-mt7916-wed/rootfs/etc/hostapd"
+    assert (hostapd_dir / "wlan0.conf.example").is_file()
+    assert (hostapd_dir / "wlan1.conf.example").is_file()
+    assert not (hostapd_dir / "wlan0.conf").exists()
+    assert not (hostapd_dir / "wlan1.conf").exists()
+    assert not (hostapd_dir / "hostapd.conf").exists()
+
+
+def test_pon_feature_decoupling_and_airoha_pon_conf_path(tmp_path: Path) -> None:
+    from dros_build.loader import resolve_board
+
+    pon_boards = load_all_boards(REPO_ROOT)
+    hg5382a = pon_boards["fiberhome_hg5382a"]
+    assert "airoha-pond@line0.service" in hg5382a.enable_services
+    assert "dnsmasq.service" in hg5382a.enable_services
+    assert "networkd-resolvconf.path" in hg5382a.enable_services
+
+    eth_board_yaml = tmp_path / "eth-router.yaml"
+    eth_board_yaml.write_text(
+        """
+apiVersion: dros.io/v1alpha1
+kind: Board
+id: generic_eth_router
+vendor: Generic
+model: EthRouter
+target:
+  family: airoha
+  subtarget: an7581
+  arch: arm64
+boot:
+  format: fit-ubi-external-rootfs
+  kernel_loadaddr: "0x8c000000"
+  dtb: an7581-evb-multievb.dtb
+  max_fit_size_mib: 58
+  max_uncompressed_kernel_mib: 36
+capabilities:
+  - router-core
+""",
+        encoding="utf-8",
+    )
+    eth_board = resolve_board(REPO_ROOT, eth_board_yaml)
+    assert "airoha-pon-modules" not in eth_board.packages
+    assert "airoha-pon-userspace" not in eth_board.packages
+    assert "airoha-pond@line0.service" not in eth_board.enable_services
+    assert "dnsmasq.service" in eth_board.enable_services
+    assert all("pon-airoha-xpon" not in p.as_posix() for p in eth_board.rootfs_dirs)
+
+    for rel in (
+        "packages/airoha-pon-userspace/package.yaml",
+        "packages/airoha-pon-userspace/libexec/pon-line-init",
+        "packages/airoha-pon-userspace/systemd/airoha-pond@.service",
+        "packages/airoha-pon-userspace/patches/0001-airoha-pond-add-config-flag.patch",
+    ):
+        txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        assert "/etc/airoha-pon/pon.conf" in txt
+        assert "/etc/pon/pon.conf" not in txt
+
+
+def test_networkd_resolvconf_syncs_dns_and_respects_ppp_or_manual(tmp_path: Path) -> None:
+    import os
+
+    script = REPO_ROOT / "features/router-core/rootfs/usr/libexec/networkd-resolvconf"
+    state_file = tmp_path / "state"
+    resolv_file = tmp_path / "resolv.conf"
+
+    state_file.write_text(
+        "OPER_STATE=routable\nDNS=223.5.5.5 127.0.0.1 192.168.1.1 2400:3200::1\n",
+        encoding="utf-8",
+    )
+    resolv_file.write_text(
+        "# Populated dynamically by pppd (usepeerdns) or "
+        "systemd-networkd (networkd-resolvconf).\n",
+        encoding="utf-8",
+    )
+    env = {
+        **os.environ,
+        "NETWORKD_STATE_FILE": str(state_file),
+        "RESOLV_CONF_FILE": str(resolv_file),
+    }
+    subprocess.run(["/bin/sh", str(script)], env=env, check=True)
+    rendered = resolv_file.read_text(encoding="utf-8")
+    assert "nameserver 223.5.5.5\n" in rendered
+    assert "nameserver 2400:3200::1\n" in rendered
+    assert "127.0.0.1" not in rendered
+    assert "192.168.1.1" not in rendered
+
+    # Active PPPoE resolv.conf must not be clobbered.
+    ppp_txt = (
+        "# PPP: This file was written by /etc/ppp/ip-up.d/0000usepeerdns.\n"
+        "nameserver 9.9.9.9\n"
+    )
+    resolv_file.write_text(ppp_txt, encoding="utf-8")
+    subprocess.run(["/bin/sh", str(script)], env=env, check=True)
+    assert resolv_file.read_text(encoding="utf-8") == ppp_txt
+
+    # Manual user resolv.conf without managed marker must not be clobbered.
+    manual_txt = "nameserver 1.1.1.1\n"
+    resolv_file.write_text(manual_txt, encoding="utf-8")
+    subprocess.run(["/bin/sh", str(script)], env=env, check=True)
+    assert resolv_file.read_text(encoding="utf-8") == manual_txt
+
+
+def test_optional_router_kconfig_symbols_preserved_against_defconfig_trim(
+    tmp_path: Path,
+) -> None:
+    from dros_build.kernel import (
+        _collect_feature_kconfig_fragments,
+        _parse_kconfig,
+        _unused_defconfig_disables,
+    )
+
+    base_cfg = _parse_kconfig(REPO_ROOT / "targets/airoha/an7581/kconfig/base.config")
+    assert base_cfg.get("CONFIG_WIREGUARD") == "m"
+
+    feat_frag = tmp_path / "features.config"
+    feat_frag.write_text(_collect_feature_kconfig_fragments(REPO_ROOT), encoding="utf-8")
+    feat_cfg = _parse_kconfig(feat_frag)
+    for sym in (
+        "CONFIG_NTFS3_FS",
+        "CONFIG_USB_NET_DRIVERS",
+        "CONFIG_USB_RTL8152",
+        "CONFIG_USB_NET_CDCETHER",
+        "CONFIG_USB_NET_CDC_NCM",
+        "CONFIG_USB_NET_RNDIS_HOST",
+    ):
+        assert feat_cfg.get(sym) == "m"
+
+    fake_defconfig = tmp_path / "defconfig"
+    fake_defconfig.write_text(
+        "CONFIG_WIREGUARD=m\nCONFIG_USB_NET_DRIVERS=m\nCONFIG_L2TP=m\nCONFIG_DRM=m\n",
+        encoding="utf-8",
+    )
+    keep = {
+        sym
+        for cfg in (base_cfg, feat_cfg)
+        for sym, val in cfg.items()
+        if val in ("y", "m")
+    }
+    disables = _unused_defconfig_disables(fake_defconfig, keep_symbols=keep)
+    assert "# CONFIG_WIREGUARD is not set" not in disables
+    assert "# CONFIG_USB_NET_DRIVERS is not set" not in disables
+    assert "# CONFIG_L2TP is not set" in disables
+    assert "# CONFIG_DRM is not set" in disables
+
 
 
 

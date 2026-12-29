@@ -1,0 +1,9 @@
+# Pin Airoha GDM1 (ethernet@1, MT7530 DSA switch conduit) to gdm1 so 99-default.link
+# never collides with GDM2/GDM4 on ID_NET_NAME_PATH or mutates its factory NVMEM MAC.
+[Match]
+Driver=airoha_eth
+Property=OF_FULLNAME=*/ethernet@1
+
+[Link]
+Name=gdm1
+MACAddressPolicy=none

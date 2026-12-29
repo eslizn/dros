@@ -49,7 +49,7 @@ DROS（Debian-based Router Operating System，基于 Debian 的路由器操作�
 
 ## 3. 启动链路：标准 Debian `initramfs-tools` + 主线 `ubiblock`
 
-`uboot-an758x` 的 Web 恢复实现（`net/lwip/httpd.c`）将上传的单个 `.itb` 文件先写入 UBI `fit.new` 卷，再原子重命名为 `fit` 卷，并在开机时执行 ``ubi read $loadaddr fit && bootm $loadaddr``，同时自动确保 `rootfs_data` 动态卷存在（首次创建时会占满全部剩余空间）。
+`uboot-an758x` 的 Web 恢复实现（`net/lwip/httpd.c`）将上传的单个 `.itb` 文件先写入 UBI `fit.new` 卷，再原子重命名为 `fit` 卷，并在开机时执行 `ubi read $loadaddr fit && bootm $loadaddr`，同时自动确保 `rootfs_data` 动态卷存在（首次创建时会占满全部剩余空间）。
 
 DROS 完全复用该契约，同时以标准 Debian `initramfs-tools` 取代 OpenWrt 定制的早期 `fitblk` 内核挂载：
 
@@ -90,13 +90,13 @@ Debian run-init -> /sbin/init (/lib/systemd/systemd, PID 1)
 
 | 业务域 | 选用软件 | 标准配置路径 | 设计要点 |
 | :--- | :--- | :--- | :--- |
-| 网口固定命名 | `systemd-udevd` + DSA | `/etc/systemd/network/10-*.link` | `lan2..4` 由 DTS `label` 原生命名；`lan1`(`gdm4`)、`pon0`(`gdm2`) 通过 `.link` 按驱动路径绑定 |
-| 桥接 / IP / VLAN / DHCPv6-PD | `systemd-networkd` | `/etc/systemd/network/*.{netdev,network}` | `br-lan` 强制 `MACAddressPolicy=none` 以对齐硬件交换机口 MAC |
-| PPPoE 拨号 | `ppp` (`pppd`) | `/etc/ppp/peers/provider` | 配合标准 `pon`/`poff` 与 `systemd` 服务管理 |
-| 防火墙与硬件加速 | `nftables` | `/etc/nftables.conf` | `flowtable` 开启 `flags offload`，直接驱动 Airoha NPU PPE 与 MT7916 WED |
-| LAN DHCPv4 / DNS | `dnsmasq-base` | `/etc/dnsmasq.conf`、`/etc/dnsmasq.d/` | 禁用 `systemd-resolved`，避免 53 端口冲突 |
-| Wi-Fi 6 AP（HG5585F） | `hostapd` | `/etc/hostapd/hostapd.conf` | 使用 `pbs05/mt76` + `wed_enable=Y npu_enable=1` |
-| xPON 协议代理 | `airoha-pond` + `ponctl` | `/etc/pon/pon.conf` | 上游 `airoha-pond` 打 5 行 `--config` 补丁，不保留 `/etc/config/pon` |
+| 网口固定命名 | `systemd-udevd` + DSA | `/etc/systemd/network/1*.link` | `lan2..4` 由 DTS `label` 原生命名；`gdm1`（`offload-airoha-ppe`）、`pon0`（`pon-airoha-xpon`）、`lan1`（`phy-maxlinear-gpy211`）按 Feature 解耦匹配 `OF_FULLNAME`，`wlan*` 匹配 `Type=wlan`，全部锁定 `MACAddressPolicy=none` |
+| 桥接 / IP / VLAN / LAN DHCPv4 & RA | `systemd-networkd` | `/etc/systemd/network/*.{netdev,network}` | `br-lan` 强制 `MACAddressPolicy=none`，默认启用 `DHCPServer=yes` 与 `IPv6SendRA=yes`（下发路由器自身 DNS） |
+| PPPoE 拨号 | `ppp` (`pppd`) | `/etc/ppp/peers/provider` | 配合标准 `pon`/`poff` 与 `usepeerdns` 自动同步上游 DNS |
+| 防火墙与硬件加速 | `nftables` | `/etc/nftables.conf`、`/etc/nftables.d/*.nft` | `flowtable` 开启 `flags offload` 驱动 NPU PPE/WED；`pon0` 通过 `10-pon0.nft` 按需注入，内置 PPPoE TCP MSS 钳制与 DHCPv6 入站放行 |
+| LAN DNS 缓存转发 | `dnsmasq-base` (`dnsmasq.service`) | `/etc/dnsmasq.conf`、`/etc/dnsmasq.d/` | 仅监听 `br-lan`/`lo` 53 端口提供 DNS 缓存转发（禁用 DHCP），结合 `networkd-resolvconf` 与 `pppd` 自动联动上游 DNS，禁用 `systemd-resolved` |
+| Wi-Fi 6 AP（HG5585F） | `hostapd` (`hostapd@wlan0`/`wlan1`) | `/etc/hostapd/wlan{0,1}.conf`（预置 `.example`） | 默认射频关闭防未授权接入；使用官方 `openwrt/mt76`（+ 本地 AN7581 NPU/WED 补丁集）与 `wed_enable=Y npu_enable=1` |
+| Airoha xPON 协议代理 | `airoha-pond` + `ponctl` | `/etc/airoha-pon/pon.conf` | 按 `pon-airoha-xpon` 按需编入并开机启用 `airoha-pond@line0`（带硬件平台设备检测）；打 5 行 `--config` 补丁，不占用通用 `/etc/pon/` |
 | 升级保留白名单 | `initramfs-overlay-ubi` | `/etc/sysupgrade.conf` | 跨版本刷机保留的额外路径列表 |
 | SSH 远程管理 | `openssh-server` | `/etc/ssh/sshd_config.d/` | 完整 SFTP / 现代公钥支持 |
 | VoIP（可选） | `baresip-core` | `/etc/baresip/` | 对接 `an7581-pcm` ALSA 声卡 |
@@ -117,13 +117,13 @@ Debian run-init -> /sbin/init (/lib/systemd/systemd, PID 1)
 
 ## 5. 运行时五大关键暗坑与加固措施
 
-### 5.1 PON 两阶段严格启动时序
-上游 `openwrt-pon-userspace` 的 `airoha-pond` 只负责 OMCI/OAM 协议帧收发，不负责切换内核光口模式或下发 PLOAM SN。因此 `airoha-pond@.service` 必须按两阶段启动：
-1. `ExecStartPre=/usr/libexec/pon-line-init %i`：读取 `/etc/pon/pon.conf` 对应线路段落，依次执行：
+### 5.1 PON 两阶段严格启动时序与按需启用
+上游 `openwrt-pon-userspace` 的 `airoha-pond` 只负责 OMCI/OAM 协议帧收发，不负责切换内核光口模式或下发 PLOAM SN。`pon-airoha-xpon` Feature 会按板自动启用 `airoha-pond@line0.service`（通过 `ConditionPathExists=/sys/bus/platform/devices/1fb64000.ethernet` 在无 xPON 硬件环境如 QEMU 中零报错跳过），并按两阶段启动：
+1. `ExecStartPre=/usr/libexec/pon-line-init %i`：读取 `/etc/airoha-pon/pon.conf` 对应线路段落，等待网口就绪后依次执行：
    - `ponctl --device <pon_dev> mode set <mode>`
    - `ponctl --device <pon_dev> identity set --serial <sn> --registration-id <regid>`
    - `ip link set <omci0|oam0> up`
-2. `ExecStart=/usr/sbin/airoha-pond --config /etc/pon/pon.conf --line %i`
+2. `ExecStart=/usr/sbin/airoha-pond --config /etc/airoha-pon/pon.conf --line %i`
 
 ### 5.2 `br-lan` 原生 MAC 保护（防 NPU PPE 卸载失效）
 `HG5382A` 的 `gdm1`、`gdm4`（`lan1`）与 `gdm2`（`pon0`）共用 `factory` NVMEM 中的基础 MAC。`systemd-networkd` 创建虚拟网桥时默认使用 `MACAddressPolicy=persistent`（基于 `machine-id` 哈希伪造随机 MAC），这会破坏 Airoha PPE 二层/三层硬件流表匹配。DROS 在 `20-br-lan.netdev` 中强制设置：
@@ -135,18 +135,18 @@ Kind=bridge
 MACAddressPolicy=none
 ```
 
-### 5.3 `nftables` `flowtable` 无线口动态入表（防开机竞态断网）
-Linux `nf_flow_table` 要求 `devices = { ... }` 列出存在的底层接口。开机 `nftables.service` 执行时，`hostapd` 尚未拉起 `wlan0`/`wlan1`，若静态写入会导致整份 `nftables` 规则加载失败。因此：
-- `/etc/nftables.conf` 仅静态声明有线口：`devices = { pon0, lan1, lan2, lan3, lan4 };`（`HG5585F-CU` 全口同样有效）；
-- `wifi-mt7916-wed` Feature 提供 `/usr/libexec/nft-flowtable-wlan-hook`，由 `hostapd` 的 `ExecStartPost=` 调用，执行 `nft add flowtable inet filter f { devices = { wlan0, wlan1 }; }` 动态并入硬件加速流表。
+### 5.3 `nftables` `flowtable` 按特性解耦与无线口动态入表
+开机 `nftables.service` 执行时，`hostapd` 尚未拉起 `wlan0`/`wlan1`，且非 PON 机型不应硬编码 `pon0`。因此：
+- `/etc/nftables.conf` 通过 `/etc/nftables.d/*.nft` 解耦板级接口：基础底座默认声明 `{ wan, lan1, lan2, lan3, lan4 }`，启用 `pon-airoha-xpon` 的光猫板由 `10-pon0.nft` 重定义为 `{ pon0, lan1, lan2, lan3, lan4 }`；
+- `wifi-mt7916-wed` Feature 提供 `/usr/libexec/nft-flowtable-wlan-hook`，由 `hostapd` / `hostapd@` 的 `ExecStartPost=` drop-in 自动调用，动态发现活跃无线口并并入硬件加速流表。
 
 ### 5.4 无 RTC 电池设备与无人值守可靠性
 - **时间连续性**：安装 Debian 官方 `fake-hwclock`（软重启保留时间戳，首启回退至固件构建时间）+ `systemd-timesyncd`，防止冷启动时间归零导致 HTTPS APT 源证书校验失败。
 - **硬件看门狗**：在 `/etc/systemd/system.conf.d/00-watchdog.conf` 启用 `RuntimeWatchdogSec=30s`，弱电箱异常挂死时自动硬件复位。
-- **端口防冲突**：严格不安装 `systemd-resolved`，确保 `dnsmasq` 独占 53 端口。
+- **53 端口职责收敛**：严格不安装 `systemd-resolved`；`systemd-networkd` 负责 `br-lan` 地址、DHCPv4 与 IPv6 RA，而 `dnsmasq.service`（`dnsmasq-base`）专注承担 `br-lan`/`lo` 53 端口 DNS 缓存转发，零额外包体积开销。
 
 ### 5.5 无串口开箱网络与 SSH 首启安全策略
-- **默认 LAN**：`br-lan` 默认配置为 `192.168.1.1/24`，并由 `systemd-networkd` 内置 `DHCPServer=yes` 下发地址（避免刷机后无控制台失联）。
+- **默认 LAN**：`br-lan` 默认配置为 `192.168.1.1/24`，由 `systemd-networkd` 下发 DHCPv4 / IPv6 RA 并通告本机 `dnsmasq` 为默认 DNS 服务器（避免刷机后无控制台失联）。
 - **SSH 注入策略**：
   - 构建期传入 `SSH_AUTHORIZED_KEYS` 时，自动写入 root 的 `authorized_keys` 并通过 `/etc/ssh/sshd_config.d/10-dros-auth.conf` 禁用密码登录；
   - 无公钥时仅在默认 LAN 允许 root 空密码 SSH 首登，强制立即修改密码；务必隔离直连。

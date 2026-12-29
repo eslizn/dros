@@ -1,0 +1,10 @@
+[Unit]
+Description=Sync systemd-networkd upstream DNS servers to /etc/resolv.conf
+After=systemd-networkd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/networkd-resolvconf
+
+[Install]
+WantedBy=multi-user.target

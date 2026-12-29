@@ -1,0 +1,35 @@
+#!/bin/sh
+# Sync upstream DNS learned by systemd-networkd (/run/systemd/netif/state) into /etc/resolv.conf
+# when systemd-resolved is omitted and PPPoE (/etc/ppp/ip-up.d/0000usepeerdns) is not active.
+
+set -eu
+
+STATE_FILE="${NETWORKD_STATE_FILE:-/run/systemd/netif/state}"
+RESOLV_FILE="${RESOLV_CONF_FILE:-/etc/resolv.conf}"
+
+[ -r "$STATE_FILE" ] || exit 0
+
+if [ -f "$RESOLV_FILE" ]; then
+	if grep -q '^# PPP:' "$RESOLV_FILE" 2>/dev/null; then
+		exit 0
+	fi
+	if ! grep -qE '^# (Populated dynamically by|Managed by networkd-resolvconf)' "$RESOLV_FILE" 2>/dev/null; then
+		exit 0
+	fi
+fi
+
+dns_line="$(sed -n 's/^DNS=//p' "$STATE_FILE" | head -n 1)"
+tmp_file="${RESOLV_FILE}.networkd.$$"
+
+{
+	printf '# Managed by networkd-resolvconf from /run/systemd/netif/state.\n'
+	for ns in $dns_line; do
+		case "$ns" in
+		127.*|::1|192.168.1.1) continue ;;
+		*) printf 'nameserver %s\n' "$ns" ;;
+		esac
+	done
+} >"$tmp_file"
+
+chmod 0644 "$tmp_file"
+mv -f "$tmp_file" "$RESOLV_FILE"

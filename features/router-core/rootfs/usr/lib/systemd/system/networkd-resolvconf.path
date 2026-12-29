@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch systemd-networkd runtime DNS state for /etc/resolv.conf updates
+
+[Path]
+PathChanged=/run/systemd/netif/state
+
+[Install]
+WantedBy=multi-user.target

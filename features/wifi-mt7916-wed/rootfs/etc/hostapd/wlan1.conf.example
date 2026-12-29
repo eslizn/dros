@@ -1,0 +1,51 @@
+# /etc/hostapd/wlan1.conf.example — MT7916D 5 GHz Wi-Fi 6 (802.11ax) AP template
+#
+# Radio stays disabled out of the box because ubi:factory carries no per-unit passphrase.
+# To enable 5 GHz Wi-Fi bridged into br-lan (with automatic AN7581 NPU WED flowtable offload):
+#   cp /etc/hostapd/wlan1.conf.example /etc/hostapd/wlan1.conf
+#   chmod 0600 /etc/hostapd/wlan1.conf
+#   editor /etc/hostapd/wlan1.conf   # set country_code, ssid, and wpa_passphrase (>= 8 chars)
+#   systemctl enable --now hostapd@wlan1.service
+#
+# Note: Defaults to non-DFS HE80 on channel 36 (center index 42) for instant AP bring-up.
+# MT7916D also supports 160 MHz (DFS CAC required): set vht_oper_chwidth=2,
+# vht_oper_centr_freq_seg0_idx=50, he_oper_chwidth=2, he_oper_centr_freq_seg0_idx=50.
+
+interface=wlan1
+bridge=br-lan
+driver=nl80211
+ctrl_interface=/var/run/hostapd
+
+country_code=CN
+ieee80211d=1
+ieee80211h=1
+hw_mode=a
+channel=36
+
+wmm_enabled=1
+ieee80211n=1
+ht_capab=[HT40+][LDPC][SHORT-GI-20][SHORT-GI-40][TX-STBC][RX-STBC1]
+
+ieee80211ac=1
+vht_oper_chwidth=1
+vht_oper_centr_freq_seg0_idx=42
+vht_capab=[RXLDPC][SHORT-GI-80][TX-STBC-2BY1][RX-STBC-1][SU-BEAMFORMER][SU-BEAMFORMEE][MU-BEAMFORMER][MAX-A-MPDU-LEN-EXP7]
+
+ieee80211ax=1
+he_oper_chwidth=1
+he_oper_centr_freq_seg0_idx=42
+he_su_beamformer=1
+he_su_beamformee=1
+he_mu_beamformer=1
+he_bss_color=8
+
+utf8_ssid=1
+ssid=DROS-5G
+
+auth_algs=1
+wpa=2
+wpa_key_mgmt=WPA-PSK SAE
+rsn_pairwise=CCMP
+ieee80211w=1
+sae_pwe=2
+wpa_passphrase=CHANGE_ME_BEFORE_ENABLING

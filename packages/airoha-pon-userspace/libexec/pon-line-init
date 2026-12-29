@@ -1,11 +1,11 @@
 #!/bin/sh
 # Stage-1 initializer executed by airoha-pond@.service (ExecStartPre=)
-# Reads /etc/pon/pon.conf for a single xpon line section, applies mode and PLOAM/SN
+# Reads /etc/airoha-pon/pon.conf for a single xpon line section, applies mode and PLOAM/SN
 # identity via ponctl, and brings up the OMCI/OAM control netdev before airoha-pond runs.
 
 set -eu
 
-CONF_FILE="${PON_CONF_FILE:-/etc/pon/pon.conf}"
+CONF_FILE="${PON_CONF_FILE:-/etc/airoha-pon/pon.conf}"
 LINE_NAME="${1:-}"
 
 if [ -z "$LINE_NAME" ]; then
@@ -27,9 +27,18 @@ get_option() {
 			gsub(/^[ \t]+|[ \t]+$/, "", s)
 			if ((s ~ /^'\''.*'\''$/) || (s ~ /^".*"$/)) {
 				s = substr(s, 2, length(s) - 2)
+			} else {
+				sub(/[ \t]+#.*$/, "", s)
+				gsub(/[ \t]+$/, "", s)
 			}
 			return s
 		}
+		function extract_opt_val(line, s) {
+			s = line
+			sub(/^[ \t]*option[ \t]+[^ \t]+[ \t]+/, "", s)
+			return unquote(s)
+		}
+		/^[ \t]*(#|$)/ { next }
 		$1 == "config" && $2 == sec_type {
 			cur = unquote($3)
 			in_sec = (cur == sec_name)
@@ -40,8 +49,7 @@ get_option() {
 			next
 		}
 		in_sec && $1 == "option" && $2 == opt_key {
-			val = substr($0, index($0, $3))
-			print unquote(val)
+			print extract_opt_val($0)
 			exit
 		}
 	' "$CONF_FILE"
@@ -55,8 +63,16 @@ find_linked_ctrl_device() {
 			gsub(/^[ \t]+|[ \t]+$/, "", s)
 			if ((s ~ /^'\''.*'\''$/) || (s ~ /^".*"$/)) {
 				s = substr(s, 2, length(s) - 2)
+			} else {
+				sub(/[ \t]+#.*$/, "", s)
+				gsub(/[ \t]+$/, "", s)
 			}
 			return s
+		}
+		function extract_opt_val(line, s) {
+			s = line
+			sub(/^[ \t]*option[ \t]+[^ \t]+[ \t]+/, "", s)
+			return unquote(s)
 		}
 		function flush_sec() {
 			if (matched && dev != "") {
@@ -67,25 +83,41 @@ find_linked_ctrl_device() {
 			matched = 0
 			dev = ""
 		}
+		/^[ \t]*(#|$)/ { next }
 		$1 == "config" {
 			flush_sec()
 			in_sec = ($2 == sec_type)
 			next
 		}
 		in_sec && $1 == "option" && $2 == "line" {
-			if (unquote(substr($0, index($0, $3))) == target_line) {
+			if (extract_opt_val($0) == target_line) {
 				matched = 1
 			}
 			next
 		}
 		in_sec && $1 == "option" && $2 == "device" {
-			dev = unquote(substr($0, index($0, $3)))
+			dev = extract_opt_val($0)
 			next
 		}
 		END {
 			flush_sec()
 		}
 	' "$CONF_FILE"
+}
+
+wait_for_netdev() {
+	wfn_dev="$1"
+	if [ "${PON_SKIP_NETDEV_WAIT:-0}" = "1" ]; then
+		return 0
+	fi
+	wfn_i=0
+	while [ "$wfn_i" -lt 10 ]; do
+		[ -d "/sys/class/net/${wfn_dev}" ] && return 0
+		sleep 1
+		wfn_i=$((wfn_i + 1))
+	done
+	printf 'pon-line-init: network device "%s" did not appear within 10s\n' "$wfn_dev" >&2
+	return 1
 }
 
 pon_dev="$(get_option xpon "$LINE_NAME" device)"
@@ -98,17 +130,6 @@ if [ -z "$pon_dev" ]; then
 	exit 1
 fi
 
-[ -n "$pon_sn" ] || pon_sn="default"
-[ -n "$pon_reg" ] || pon_reg="default"
-
-if [ -n "$pon_mode" ]; then
-	ponctl --device "$pon_dev" mode set "$pon_mode"
-fi
-
-ponctl --device "$pon_dev" identity set \
-	--serial "$pon_sn" \
-	--registration-id "$pon_reg"
-
 case "$pon_mode" in
 epon-*) protocol="oam" ;;
 *) protocol="omci" ;;
@@ -119,5 +140,19 @@ if [ -z "$ctrl_dev" ]; then
 	printf 'pon-line-init: %s control device for line "%s" is missing\n' "$protocol" "$LINE_NAME" >&2
 	exit 1
 fi
+
+wait_for_netdev "$pon_dev"
+wait_for_netdev "$ctrl_dev"
+
+[ -n "$pon_sn" ] || pon_sn="default"
+[ -n "$pon_reg" ] || pon_reg="default"
+
+if [ -n "$pon_mode" ]; then
+	ponctl --device "$pon_dev" mode set "$pon_mode"
+fi
+
+ponctl --device "$pon_dev" identity set \
+	--serial "$pon_sn" \
+	--registration-id "$pon_reg"
 
 ip link set "$ctrl_dev" up

@@ -4,7 +4,7 @@
 
 > **Date**: 2026-12-28 (including post-M1 optimization matrix re-verification)
 > **Verdict**: **All 4 end-to-end acceptance gates (Gates 1–4) passed 100% (6/6 production FIT `.itb` images + automated dual-suite QEMU acceptance)**.
-> **Kernel baseline**: Linux `6.18.67-dros-an7581` (`arm64`, 294 three-layer zero-fuzz patches; single kernel `.deb` shared across Debian 12 `bookworm` and Debian 13 `trixie`).
+> **Kernel baseline (M1 snapshot)**: Linux `6.18.67-dros-an7581` (`arm64`, 294 three-layer zero-fuzz patches; single kernel `.deb` shared across Debian 12 `bookworm` and Debian 13 `trixie`). *Note: This report records the initial M1 6-image snapshot; `upstreams.lock.yaml` has since advanced via the `latest-lts` pipeline to Linux `6.18.71-dros-an7581`, direct `openwrt/mt76` (`467ae2e3f190`), and `linux-firmware` (`20261224`), re-verified across Gates 1–4.*
 > **Evidence directory**: `build/verify/` (`gate1/audit-final.txt`, `gate2/audit.txt`, `gate2/userspace-final.txt`, `gate3/audit-final.txt`, `qemu-trixie-hg5382a/qemu-console.log`, `qemu-bookworm-hg5585f-ct/qemu-console.log`).
 
 ---
@@ -124,7 +124,7 @@ All `.ko` files are `ELF 64-bit LSB relocatable, ARM aarch64` with `vermagic: 6.
 ### 4.4 Rust Userspace Binaries (`qemu-aarch64-static`)
 
 - `/usr/sbin/airoha-pond` (`594,768` B) and `/usr/sbin/ponctl` (`398,064` B): stripped `ARM aarch64` PIE executables; `/usr/bin/pondctl -> ../sbin/airoha-pond`.
-- Verified `airoha-pond --help`, `ponctl --help`, and `airoha-pond --config etc/pon/pon.conf --line line0` (`PON agent selected OMCI: line=line0 interface=omci0 mode=driver-default`).
+- Verified `airoha-pond --help`, `ponctl --help`, and `airoha-pond --config etc/airoha-pon/pon.conf --line line0` (`PON agent selected OMCI: line=line0 interface=omci0 mode=driver-default`).
 
 ---
 
@@ -145,8 +145,8 @@ All `.ko` files are `ELF 64-bit LSB relocatable, ARM aarch64` with `vermagic: 6.
 
 ### 5.2 Unpack & FHS Audit (6/6 PASS)
 
-- **Forbidden items absent**: Zero `/usr/bin/python*`, `/etc/dros`, `/etc/config`, `/etc/board.json`; `systemd-resolved` absent; `dpkg --audit` empty; `/boot/{vmlinuz,initrd.img}-*` and APT `.deb` caches purged.
-- **Required FHS & hardening present**: `/etc/pon/pon.conf`, `/etc/nftables.conf` (built-in `icmpv6`), `20-br-lan.netdev` (`MACAddressPolicy=none`), `01nodoc`, `02compress-indexes`, `00-hold-kernel` (including bare `airoha-pon-modules` & `airoha-mt76-modules`), `/etc/image-id`, `airoha-pond`, `ponctl`, `fit-sysupgrade` (`ubirename`, `--rollback`, `retry_ubi_cmd`), `/usr/bin/login`, `ubirename`, and `overlay-ubi` (`ubi_has_staging_reserve`, `overlay_dir_is_empty`).
+- **Forbidden items absent**: Zero `/usr/bin/python*`, `/etc/dros`, `/etc/config`, `/etc/board.json`, `/etc/pon`; `systemd-resolved` absent; `dpkg --audit` empty; `/boot/{vmlinuz,initrd.img}-*` and APT `.deb` caches purged.
+- **Required FHS & hardening present**: `/etc/airoha-pon/pon.conf`, `/etc/dnsmasq.conf`, `/etc/nftables.conf` (with `/etc/nftables.d/10-pon0.nft`), `20-br-lan.netdev` (`MACAddressPolicy=none`), `01nodoc`, `02compress-indexes`, `00-hold-kernel` (including bare `airoha-pon-modules` & `airoha-mt76-modules`), `/etc/image-id`, `airoha-pond`, `ponctl`, `fit-sysupgrade` (`ubirename`, `--rollback`, `retry_ubi_cmd`), `/usr/bin/login`, `ubirename`, and `overlay-ubi` (`ubi_has_staging_reserve`, `overlay_dir_is_empty`).
 - **Exact per-board split**:
   - `hg5382a` (`trixie`/`bookworm`): only `en7581_npu_{data,rv32}.bin`; no MT7916 firmware, `mediatek/`, `hostapd`, or `mt7915e.ko`.
   - `hg5585f-ct`/`hg5585f-cu` (`trixie`/`bookworm`): only `en7581_MT7916_npu_{data,rv32}.bin`, the exact 3 `mediatek/mt7916_{rom_patch,wa,wm}.bin` blobs, `hostapd`, and `updates/airoha-mt76/mt7915e.ko`.

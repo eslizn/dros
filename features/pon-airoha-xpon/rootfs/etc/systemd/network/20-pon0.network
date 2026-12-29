@@ -1,0 +1,7 @@
+# Bring optical WAN data-path carrier parent pon0 UP so VLAN subinterfaces and pppd work reliably.
+[Match]
+Name=pon0
+
+[Network]
+ConfigureWithoutCarrier=yes
+KeepConfiguration=yes

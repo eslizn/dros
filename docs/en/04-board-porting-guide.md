@@ -43,13 +43,13 @@ List the desired modules under `capabilities:`; the build system merges their Kc
 
 | Feature ID | Default | Purpose | Key Packages / Kconfig |
 | :--- | :---: | :--- | :--- |
-| `router-core` | Per-board | Native Debian router base (networking, firewall, PPPoE, DHCP/DNS, UBI Overlay boot & upgrade) | `nftables`, `ppp`, `dnsmasq-base`, `initramfs-overlay-ubi`, `fit-ubi-upgrade` |
-| `pon-airoha-xpon` | Per-board | Airoha AN7581 xPON MAC driver and Rust OMCI/OAM daemon (`/etc/pon/pon.conf`) | `airoha-pon-modules`, `airoha-pon-userspace` |
+| `router-core` | Per-board | Native Debian router base (networking, firewall, PPPoE, DHCPv4/RA, `dnsmasq-base` DNS forwarder, UBI Overlay boot & upgrade) | `nftables`, `ppp`, `dnsmasq-base`, `initramfs-overlay-ubi`, `fit-ubi-upgrade`, `CONFIG_WIREGUARD=m` |
+| `pon-airoha-xpon` | Per-board | Airoha AN7581 xPON MAC driver and Rust OMCI/OAM daemon (`/etc/airoha-pon/pon.conf`, auto-enables `airoha-pond@line0`) | `airoha-pon-modules`, `airoha-pon-userspace` |
 | `pon-frontend-paged-bosa` | Per-board | GN28L95 / UX3363 paged BOSA optical frontend support | Shipped inside `airoha-pon-modules` |
-| `offload-airoha-ppe` | Per-board | Airoha NPU PPE wired offload (auto-replaced when Wi-Fi WED firmware is active) | `airoha-en7581-npu-firmware` |
+| `offload-airoha-ppe` | Per-board | Airoha NPU PPE wired offload & `gdm1` conduit policy (auto-replaced when Wi-Fi WED firmware is active) | `airoha-en7581-npu-firmware` |
 | `phy-maxlinear-gpy211` | Per-board | MaxLinear GPY211C external 2.5GbE PHY (`gdm4` → `lan1`) | `CONFIG_MAXLINEAR_GPHY=y` |
-| `wifi-mt7916-wed` | Per-board | MediaTek MT7916D Wi-Fi 6 AP with AN7581 NPU WED hardware offload | `hostapd`, `iw`, `wireless-regdb`, `airoha-mt76-modules`, `airoha-en7581-mt7916-npu-firmware` |
-| `usb3-storage` | Per-board | USB 3.0 host controller and removable storage support | `CONFIG_USB_XHCI_HCD=m`, `CONFIG_USB_XHCI_MTK=m`, `CONFIG_PHY_AIROHA_AN7581_USB=m`, `CONFIG_USB_STORAGE=m` |
+| `wifi-mt7916-wed` | Per-board | MediaTek MT7916D Wi-Fi 6 AP (with dual-band `hostapd` templates) and AN7581 NPU WED hardware offload | `hostapd`, `iw`, `wireless-regdb`, `airoha-mt76-modules`, `airoha-en7581-mt7916-npu-firmware` |
+| `usb3-storage` | Per-board | USB 3.0 host controller, removable storage (`FAT`/`exFAT`/`NTFS3`), and USB Ethernet / 4G-5G tethering backup WAN | `CONFIG_USB_XHCI_MTK=m`, `CONFIG_USB_STORAGE=m`, `CONFIG_NTFS3_FS=m`, `CONFIG_USB_RTL8152=m`, `CONFIG_USB_NET_CDC_NCM=m`, `CONFIG_USB_NET_RNDIS_HOST=m` |
 | `voip-fxs-pcm` | No (optional) | Optional VoIP FXS/PCM stack (AN7581 ASoC PCM module + `baresip-core`) | `baresip-core`, `alsa-utils`, `CONFIG_SND_SOC=m` |
 
 ---
@@ -87,7 +87,7 @@ FiberHome AN7581 boards share a 1 MiB `ubi:factory` volume (stock dumps must fir
 | `0x2010` | `0x0008` (8 B) | `fiberhome_pon_serial` | Decoded 8-byte ONU PON serial (4-byte vendor ID + 4-byte serial) |
 | `0x2020` | `0x0020` (32 B) | `fiberhome_device_serial` | Fixed-length NUL-terminated product serial |
 
-> **FHS note**: DROS does not generate OpenWrt's `/etc/board.json`. MAC addresses, optical calibration, and MT7916 EEPROM are consumed directly by the kernel via DT `nvmem-cells`. Override PON serial/LOID in userspace by editing `/etc/pon/pon.conf`.
+> **FHS note**: DROS does not generate OpenWrt's `/etc/board.json`. MAC addresses, optical calibration, and MT7916 EEPROM are consumed directly by the kernel via DT `nvmem-cells`. Override PON serial/LOID in userspace by editing `/etc/airoha-pon/pon.conf`.
 
 ---
 

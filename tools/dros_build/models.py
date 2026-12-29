@@ -53,6 +53,7 @@ class FeatureSpec:
     description: str
     packages: list[str]
     replaces_packages: list[str] = field(default_factory=list)
+    enable_services: list[str] = field(default_factory=list)
     kconfig_fragment: str = ""
     rootfs_dir: Path | None = None
     enabled_by_default: bool = True
@@ -77,6 +78,7 @@ class ResolvedBoard:
     network: dict[str, Any]
     capabilities: list[str]
     packages: list[str]
+    enable_services: list[str]
     kconfig_fragments: list[str]
     rootfs_dirs: list[Path]
     source_path: Path

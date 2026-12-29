@@ -40,39 +40,48 @@
 ## 3. Day-1 Access & Core Configuration (Native Debian FHS)
 
 ### 3.1 Login & Default Network
-- `br-lan` defaults to **`192.168.1.1/24`** with `systemd-networkd`'s built-in DHCPv4 server enabled.
+- `br-lan` defaults to **`192.168.1.1/24`** with `systemd-networkd` DHCPv4 + IPv6 RA enabled, while `dnsmasq.service` (`dnsmasq-base`) serves DNS caching and forwarding on `br-lan` / `lo` port 53 (upstream DNS syncs automatically from PPPoE `usepeerdns` or `systemd-networkd` `networkd-resolvconf`, and custom rules can be placed in `/etc/dnsmasq.d/*.conf`).
 - **SSH access**:
   - If `SSH_AUTHORIZED_KEYS` was supplied at build time: sign in as `root@192.168.1.1` with your key (password login disabled).
   - Otherwise, connect directly on an isolated LAN with `ssh -tt root@192.168.1.1`. The initial password is empty and must be changed immediately. Only clients on `192.168.1.0/24` connecting to `192.168.1.1` can use empty-password SSH. Reconnect after changing it. Anyone on that LAN may claim first login. Upgrading from admin-based images disables admin and uses the new root credentials. Host keys are generated per device.
 - Keep `MACAddressPolicy=none` in `20-br-lan.netdev` so `systemd-networkd` does not synthesize a random bridge MAC and break Airoha NPU PPE offload.
 
-### 3.2 Configuring xPON Registration (`/etc/pon/pon.conf`)
-1. Edit `/etc/pon/pon.conf` with your ISP's mode (`xgpon`, `xgspon`, `epon-10g-1g`, or `epon-10g-10g`), `serial_number`, `registration_id`, `loid` / `loid_password`, etc.
-2. Enable and start the two-stage unit:
+### 3.2 Configuring xPON Registration (`/etc/airoha-pon/pon.conf`)
+1. Edit `/etc/airoha-pon/pon.conf` with your ISP's mode (`xgpon`, `xgspon`, `epon-10g-1g`, or `epon-10g-10g`), `serial_number`, `registration_id`, `loid` / `loid_password`, etc.
+2. PON boards (`pon-airoha-xpon`) pre-enable `airoha-pond@line0.service` out of the box; restart it after editing `/etc/airoha-pon/pon.conf`:
    ```sh
-   systemctl enable --now airoha-pond@line0
+   systemctl restart airoha-pond@line0
    journalctl -u airoha-pond@line0 -f
    ```
-   > The service runs `/usr/libexec/pon-line-init line0` first (`ponctl` configures mode/identity and brings up `omci0`/`oam0`), then starts `airoha-pond --config /etc/pon/pon.conf --line line0`.
+   > The service runs `/usr/libexec/pon-line-init line0` first (`ponctl` configures mode/identity and brings up `omci0`/`oam0`), then starts `airoha-pond --config /etc/airoha-pon/pon.conf --line line0`.
 3. Inspect optical power and registration state:
    ```sh
    ponctl --device pon0 status
    ponctl --device pon0 data-path
    ```
 
-### 3.3 Internet VLAN, PPPoE & Hardware Offload
+### 3.3 Internet VLAN, PPPoE, Wi-Fi 6 AP & Hardware Offload
 - **VLAN subinterface** (e.g. VLAN 41): Add `30-pon0.41.netdev` and `31-pon0.41.network` under `/etc/systemd/network/` attached to `pon0`, then run `networkctl reload`.
-- **PPPoE**: Configure standard Debian `ppp` files `/etc/ppp/peers/provider` and `/etc/ppp/chap-secrets`, then use `pon provider` / `poff` or `ppp@provider.service`.
+- **PPPoE**: Configure standard Debian `ppp` files `/etc/ppp/peers/provider` (keep `usepeerdns`) and `/etc/ppp/chap-secrets`, then use `pon provider` / `poff` or `ppp@provider.service`.
+- **Enabling dual-band Wi-Fi 6 AP on `HG5585F-CT/CU` (radios off by default)**:
+  ```sh
+  cp /etc/hostapd/wlan0.conf.example /etc/hostapd/wlan0.conf
+  cp /etc/hostapd/wlan1.conf.example /etc/hostapd/wlan1.conf
+  chmod 0600 /etc/hostapd/wlan0.conf /etc/hostapd/wlan1.conf
+  # Edit country_code, ssid, and wpa_passphrase (>= 8 chars) in both files
+  systemctl enable --now hostapd@wlan0.service hostapd@wlan1.service
+  ```
 - **Hardware offload check**:
-  - `/etc/nftables.conf` enables `flowtable` `flags offload` on wired ports `{ pon0, lan1, lan2, lan3, lan4 }` (using built-in keyword `icmpv6`).
-  - On `HG5585F`, `hostapd` invokes `/usr/libexec/nft-flowtable-wlan-hook wlan0 wlan1` to enroll wireless interfaces dynamically (ensure `/etc/modprobe.d/mt7915e.conf` sets `options mt7915e wed_enable=Y npu_enable=1`).
+  - `/etc/nftables.conf` + `/etc/nftables.d/10-pon0.nft` enable `flowtable` `flags offload` on wired ports `{ pon0, lan1, lan2, lan3, lan4 }` (with built-in PPPoE TCP MSS clamping, DHCPv6 client input rules, and `icmpv6`), while `/etc/sysctl.d/20-router-forwarding.conf` enables global IPv4/IPv6 forwarding.
+  - On `HG5585F`, `12-wlan-mt7916.link` preserves predictable `wlan0`/`wlan1` names and factory EEPROM MACs, and `hostapd.service.d` / `hostapd@.service.d` drop-ins invoke `/usr/libexec/nft-flowtable-wlan-hook` automatically on start to enroll active wireless VAPs into the hardware flowtable.
   - Run `nft list flowtables` to confirm active offloaded interfaces.
 
-### 3.4 Online `apt` Packages & Kernel Protection
+### 3.4 Online `apt` Packages, WireGuard / USB Backup WAN & Kernel Protection
 ```sh
-apt update && apt install -y tcpdump iperf3
+apt update && apt install -y tcpdump iperf3 wireguard-tools
 ```
 - `02compress-indexes` and `01nodoc` keep `apt update` indexes around ~14 MiB on disk and automatically exclude man/doc/locale bloat on new installs.
+- The kernel ships `CONFIG_WIREGUARD=m`, USB Ethernet / 4G-5G tethering backup WAN modules (`r8152`, `cdc_ether`, `cdc_ncm`, `rndis_host`), and removable storage `vfat`/`exfat`/`ntfs3` modules ready for immediate use.
 - `00-hold-kernel` pins `linux-image-*`, `airoha-pon-modules`, `airoha-mt76-modules`, and `initramfs-overlay-ubi` at `Pin-Priority: -1` so `apt upgrade` never drifts out of sync with the kernel inside `fit`.
 
 ---
@@ -84,8 +93,8 @@ apt update && apt install -y tcpdump iperf3
 fit-sysupgrade /tmp/dros-trixie-6.18-fiberhome_hg5382a.itb
 reboot
 ```
-- Before flashing, validate the board, all four component ranges and checksums, then compare staged bytes with the source before swapping. Checksums are not signatures; use trusted images only.
-- Saves manually installed packages minus the image baseline to `/var/backups/apt-manual.list`.
+- Before flashing, validates the `<= 58 MiB` ceiling, board `compatible`, all four component ranges and checksums, then compares staged bytes with the source before swapping (checksums are not signatures; use trusted images only).
+- Saves manually installed packages minus the image baseline to `/var/backups/apt-manual.list` (and if upgraded directly via U-Boot Web Recovery, `overlay-ubi` synthesizes `/var/backups/apt-manual.list` from `dpkg/status` before purging the stale upper layer).
 - Stages the new image into `fit.new`, settles `udev`, and runs **`ubirename /dev/ubi0 fit fit.old fit.new fit`** atomically (no `ubiblock` `-EBUSY`).
 - On the next boot, `overlay-ubi` detects the new `/etc/image-id`, preserves `/etc`, `/root`, `/home`, and `/etc/sysupgrade.conf` entries, and purges stale `/usr`, `/lib`, and `/var/lib/dpkg` layers. Reinstall prior third-party packages anytime with:
   ```sh
@@ -98,7 +107,7 @@ If a new image boots with issues, swap straight back to `fit.old` without re-upl
 fit-sysupgrade --rollback
 reboot
 ```
-> `--rollback` validates that `fit.old` holds a valid FIT `/images/rootfs` node, then atomically swaps `fit` and `fit.old` via `ubirename /dev/ubi0 fit fit.old fit.old fit` (running `--rollback` again toggles back).
+> `--rollback` validates `fit.old` (board `compatible` and all four component digests), then atomically swaps `fit` and `fit.old` via `ubirename /dev/ubi0 fit fit.old fit.old fit` (running `--rollback` again toggles back).
 
 ### 4.3 Reclaiming the `64 MiB` Reserve on Legacy Full-Disk Installs / Factory Reset
 If an older install filled 100% of `ubi0` with `rootfs_data` and `fit-sysupgrade` reports `insufficient free PEBs`:

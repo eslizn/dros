@@ -262,22 +262,109 @@ preserve_sysupgrade_paths() {
 	fi
 
 	while IFS= read -r psp_line || [ -n "$psp_line" ]; do
-		case "$psp_line" in
+		# Strip trailing whitespace/CR and trailing slashes.
+		psp_trimmed="$psp_line"
+		while :; do
+			case "$psp_trimmed" in
+			*" " | *"	" | *"$(printf '\r')")
+				psp_trimmed="${psp_trimmed%?}"
+				;;
+			*) break ;;
+			esac
+		done
+		case "$psp_trimmed" in
 		"" | "#"*) continue ;;
 		/*) ;;
 		*) continue ;;
 		esac
-		# Strip leading slash and refuse parent traversal entries.
-		psp_rel="${psp_line#/}"
-		case "$psp_rel" in
-		*".."* | "") continue ;;
+		while [ "${psp_trimmed%/}" != "$psp_trimmed" ]; do
+			psp_trimmed="${psp_trimmed%/}"
+		done
+		psp_rel="${psp_trimmed#/}"
+		case "/${psp_rel}/" in
+		"//" | */../* | *//*) continue ;;
 		esac
-		if [ -e "${psp_old_upper}/${psp_rel}" ] || [ -L "${psp_old_upper}/${psp_rel}" ]; then
-			psp_parent="${psp_staging}/$(dirname "$psp_rel")"
-			mkdir -p "$psp_parent"
-			cp -a "${psp_old_upper}/${psp_rel}" "${psp_staging}/${psp_rel}"
+		if [ -L "${psp_old_upper}/${psp_rel}" ] || [ ! -d "${psp_old_upper}/${psp_rel}" ]; then
+			if [ -e "${psp_old_upper}/${psp_rel}" ] || [ -L "${psp_old_upper}/${psp_rel}" ]; then
+				psp_parent="${psp_staging}/$(dirname "$psp_rel")"
+				mkdir -p "$psp_parent"
+				rm -rf "${psp_staging:?}/${psp_rel}"
+				cp -a "${psp_old_upper}/${psp_rel}" "${psp_staging}/${psp_rel}"
+			fi
+		elif [ -d "${psp_old_upper}/${psp_rel}" ]; then
+			mkdir -p "${psp_staging}/${psp_rel}"
+			cp -a "${psp_old_upper}/${psp_rel}/." "${psp_staging}/${psp_rel}/"
 		fi
 	done <"$psp_conf"
+}
+
+synthesize_apt_manual_backup() {
+	sam_rom="$1"
+	sam_old_upper="$2"
+	sam_staging="$3"
+	sam_out="${sam_staging}/var/backups/apt-manual.list"
+	if [ -s "$sam_out" ]; then
+		return 0
+	fi
+	if ! command -v awk >/dev/null 2>&1 || [ ! -r "${sam_old_upper}/var/lib/dpkg/status" ]; then
+		return 0
+	fi
+	sam_rom_status="${sam_rom}/var/lib/dpkg/status"
+	sam_ext_states="${sam_old_upper}/var/lib/apt/extended_states"
+	sam_pkgs="$(
+		awk \
+			-v rom_status="$sam_rom_status" \
+			-v ext_states="$sam_ext_states" '
+			BEGIN {
+				if ((getline line < rom_status) >= 0) {
+					close(rom_status)
+					pkg = ""
+					while ((getline line < rom_status) > 0) {
+						if (line ~ /^Package:[ \t]+/) {
+							pkg = line
+							sub(/^Package:[ \t]+/, "", pkg)
+						} else if (line ~ /^Status:[ \t]+install ok installed$/ && pkg != "") {
+							base[pkg] = 1
+						} else if (line == "") {
+							pkg = ""
+						}
+					}
+					close(rom_status)
+				}
+				if ((getline line < ext_states) >= 0) {
+					close(ext_states)
+					pkg = ""
+					while ((getline line < ext_states) > 0) {
+						if (line ~ /^Package:[ \t]+/) {
+							pkg = line
+							sub(/^Package:[ \t]+/, "", pkg)
+						} else if (line ~ /^Auto-Installed:[ \t]*1$/ && pkg != "") {
+							auto_pkg[pkg] = 1
+						} else if (line == "") {
+							pkg = ""
+						}
+					}
+					close(ext_states)
+				}
+			}
+			/^Package:[ \t]+/ {
+				cur = $0
+				sub(/^Package:[ \t]+/, "", cur)
+				next
+			}
+			/^Status:[ \t]+install ok installed$/ {
+				if (cur != "" && !(cur in base) && !(cur in auto_pkg)) {
+					print cur
+				}
+				next
+			}
+			/^$/ { cur = "" }
+		' "${sam_old_upper}/var/lib/dpkg/status" 2>/dev/null || true
+	)"
+	if [ -n "$sam_pkgs" ]; then
+		mkdir -p "${sam_staging}/var/backups"
+		printf '%s\n' "$sam_pkgs" >"$sam_out"
+	fi
 }
 
 reconcile_upper_version() {
@@ -343,6 +430,7 @@ reconcile_upper_version() {
 	done
 	rm -f "${ruv_stage}/etc/ld.so.cache" "${ruv_stage}/etc/image-id"
 	preserve_sysupgrade_paths "$ruv_rom" "$ruv_upper" "$ruv_stage"
+	synthesize_apt_manual_backup "$ruv_rom" "$ruv_upper" "$ruv_stage"
 
 	# Old admin-based releases could have copied up passwd/shadow. Retain unrelated
 	# accounts but take root credentials from the new lower on this transition.

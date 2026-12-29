@@ -13,7 +13,7 @@ DROS 基于官方 Debian（Debian 12 `bookworm` 与 Debian 13 `trixie`）构建�
 ## 核心能力
 
 - **原汁原味 Debian 体验**：零私有配置目录（无 `/etc/dros/`、无 `/etc/config/`、无 `/etc/board.json`），所有服务直接使用标准 Debian `/etc` 路径，支持在线 `apt install`，目标机零 Python。
-- **10G xPON 光猫完整接入**：支持 `XG-PON`、`XGS-PON`、`10G-EPON`（`airoha-pond` OMCI/OAM 代理 + `ponctl`），通过内核 NVMEM 原生读取光校准参数，并可在 `/etc/pon/pon.conf` 中自定义 SN / Registration ID / LOID。
+- **10G xPON 光猫完整接入**：按板通过 `pon-airoha-xpon` 按需编入并自动启用 `airoha-pond`（OMCI/OAM 代理）与 `ponctl`，支持 `XG-PON`、`XGS-PON`、`10G-EPON`，通过内核 NVMEM 原生读取光校准参数，并可在 `/etc/airoha-pon/pon.conf` 中自定义 SN / Registration ID / LOID（纯以太网板型零 PON 耦合）。
 - **线速硬件流表卸载**：基于 `nftables` `flowtable`（`flags offload`）联动 Airoha NPU PPE（有线）与 MT7916 Wi-Fi 6 WED（无线，基于官方 `openwrt/mt76` + 本地补丁集）；按板严格分流有线版与无线版 NPU 固件，避免误刷崩溃。
 - **闪存友好与原子升级回滚**：只读 SquashFS（XZ ARM BCJ）+ 可写 UBIFS（`zstd`）OverlayFS，内存 `volatile` 日志与 `zram` 降低 NAND 磨损；首启自动为 U-Boot 满盘空白卷预留 `64 MiB` 暂存区，支持活体原子 `fit-sysupgrade`、一键 `fit-sysupgrade --rollback`、跨版本配置保留与 `apt-restore-packages`。
 - **多版本矩阵与自动化验收**：默认追踪**最新活跃 Linux LTS（`longterm`）**（自动忽略非 LTS 的 `stable`/`mainline` 新版本，同时支持通过 `upstreams.lock.yaml` 或 CLI 灵活切换策略）；同一份 LTS 内核 `.deb` 跨 `bookworm` / `trixie` 复用，配合三层零偏移上游补丁追踪与内置 `verify qemu`（256 MiB NAND 仿真）端到端验收。
@@ -24,9 +24,9 @@ DROS 基于官方 Debian（Debian 12 `bookworm` 与 Debian 13 `trixie`）构建�
 
 | 设备 ID | 型号 | SoC / 内存 / 闪存 | 有线网口 | 无线 / USB | xPON | 实测 `.itb`（`≤ 58 MiB`） |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `fiberhome_hg5382a` | FiberHome HG5382A | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | 无 | 是 | Bookworm `49.1 MiB` / Trixie `53.1 MiB` |
-| `fiberhome_hg5585f-ct` | FiberHome HG5585F (CT) | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | MT7916D Wi-Fi 6 + USB 3.0 | 是 | Bookworm `50.7 MiB` / Trixie `54.8 MiB` |
-| `fiberhome_hg5585f-cu` | FiberHome HG5585F (CU) | AN7581 / 512M / 256M PNAND | `lan1..4` 全千兆 | MT7916D Wi-Fi 6 + USB 3.0 | 是 | Bookworm `50.7 MiB` / Trixie `54.8 MiB` |
+| `fiberhome_hg5382a` | FiberHome HG5382A | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | 无 | 是 | Bookworm `49.1 MiB` / Trixie `53.2 MiB` |
+| `fiberhome_hg5585f-ct` | FiberHome HG5585F (CT) | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | MT7916D Wi-Fi 6 + USB 3.0 | 是 | Bookworm `50.8 MiB` / Trixie `54.9 MiB` |
+| `fiberhome_hg5585f-cu` | FiberHome HG5585F (CU) | AN7581 / 512M / 256M PNAND | `lan1..4` 全千兆 | MT7916D Wi-Fi 6 + USB 3.0 | 是 | Bookworm `50.8 MiB` / Trixie `54.9 MiB` |
 
 > 刷机前请先备份原厂全闪存与 `factory` 分区，详细步骤见 [实机刷机、日常运维与故障回滚指南](docs/07-flashing-and-operations.md)。
 
@@ -60,13 +60,13 @@ DROS 通过声明式 YAML 组合 **`targets/`（SoC BSP）+ `features/`（即插
 
 | Feature ID | 能力说明 |
 | :--- | :--- |
-| `router-core` | 原生 Debian 路由底座（`systemd-networkd`、`nftables`、`ppp`、`dnsmasq-base`、`initramfs-overlay-ubi`、`fit-sysupgrade`） |
-| `pon-airoha-xpon` | Airoha AN7581 xPON MAC 驱动与 Rust OMCI/OAM 用户态代理（`/etc/pon/pon.conf`） |
+| `router-core` | 原生 Debian 路由底座（`systemd-networkd`、`nftables`、`ppp`、`dnsmasq-base` 纯 DNS 转发、`WireGuard` 内核模块、`initramfs-overlay-ubi`、`fit-sysupgrade`） |
+| `pon-airoha-xpon` | Airoha AN7581 xPON MAC 驱动与 Rust OMCI/OAM 用户态代理（`/etc/airoha-pon/pon.conf`，按板自动启用 `airoha-pond@line0`） |
 | `pon-frontend-paged-bosa` | GN28L95 / UX3363 分页 BOSA 光前端支持 |
-| `offload-airoha-ppe` | Airoha NPU PPE 有线硬件流表卸载（启用 Wi-Fi WED 时自动切换为 MT7916 专用 NPU 固件） |
+| `offload-airoha-ppe` | Airoha NPU PPE 有线硬件流表卸载与 `gdm1` DSA 主口策略（启用 Wi-Fi WED 时自动切换为 MT7916 专用 NPU 固件） |
 | `phy-maxlinear-gpy211` | MaxLinear GPY211C 外置 2.5GbE PHY（`gdm4` → `lan1`） |
-| `wifi-mt7916-wed` | MediaTek MT7916D Wi-Fi 6 AP（`hostapd` + `pbs05/mt76`）与 NPU WED 硬件卸载 |
-| `usb3-storage` | USB 3.0 主机控制器与移动存储支持 |
+| `wifi-mt7916-wed` | MediaTek MT7916D Wi-Fi 6 AP（`hostapd` 双频配置模板 + `openwrt/mt76`）与 NPU WED 硬件卸载 |
+| `usb3-storage` | USB 3.0 主机控制器、移动存储（`ext4` / `FAT32` / `exFAT` / `NTFS3`）及 USB 网卡 / 4G-5G 共享备份 WAN 支持 |
 | `voip-fxs-pcm` | 可选（默认关闭）VoIP FXS/PCM 语音能力（AN7581 ASoC PCM 模块 + `baresip-core`） |
 
 ### 接入同平台新设备的 4 个步骤
@@ -125,12 +125,12 @@ DROS 通过声明式 YAML 组合 **`targets/`（SoC BSP）+ `features/`（即插
 
 | 业务域 | 组件 | 配置文件路径 |
 | :--- | :--- | :--- |
-| 网口命名 / L2 / L3 / VLAN | `systemd-udevd` + `systemd-networkd` | `/etc/systemd/network/` |
-| 防火墙与硬件卸载 | `nftables` | `/etc/nftables.conf` |
+| 网口命名 / L2 / L3 / VLAN / LAN DHCPv4 & RA | `systemd-udevd` + `systemd-networkd` | `/etc/systemd/network/` |
+| 防火墙与硬件卸载 | `nftables` | `/etc/nftables.conf`、`/etc/nftables.d/` |
 | PPPoE 拨号 | `ppp` (`pppd`) | `/etc/ppp/peers/` |
-| LAN DHCPv4 / DNS | `dnsmasq-base` | `/etc/dnsmasq.conf`、`/etc/dnsmasq.d/` |
-| Wi-Fi 6 AP（仅 HG5585F） | `hostapd` | `/etc/hostapd/hostapd.conf` |
-| xPON 光口参数（OMCI / OAM） | `airoha-pond` + `ponctl` | `/etc/pon/pon.conf` |
+| LAN DNS 缓存与转发 | `dnsmasq-base` (`dnsmasq.service`) | `/etc/dnsmasq.conf`、`/etc/dnsmasq.d/` |
+| Wi-Fi 6 AP（仅 HG5585F，默认关闭） | `hostapd` (`hostapd@wlan0` / `wlan1`) | `/etc/hostapd/wlan0.conf`、`wlan1.conf`（附 `.example` 模板） |
+| Airoha xPON 光口参数（OMCI / OAM） | `airoha-pond` + `ponctl` | `/etc/airoha-pon/pon.conf` |
 | 跨版本升级保留白名单 | `fit-sysupgrade` / `initramfs-overlay-ubi` | `/etc/sysupgrade.conf` |
 | VoIP 软电话（可选） | `baresip-core` | `/etc/baresip/` |
 

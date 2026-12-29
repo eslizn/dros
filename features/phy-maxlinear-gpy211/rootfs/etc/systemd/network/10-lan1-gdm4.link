@@ -1,7 +1,9 @@
-# Pin Airoha GDM4 (external MaxLinear GPY211C 2.5G PHY) netdev name to lan1.
+# Pin Airoha GDM4 (ethernet@4, external MaxLinear GPY211C 2.5G PHY) netdev name to lan1
+# and preserve its factory NVMEM MAC address for Airoha NPU PPE offload.
 [Match]
-Property=ID_NET_NAME_PATH=*gdm4*
 Driver=airoha_eth
+Property=OF_FULLNAME=*/ethernet@4
 
 [Link]
 Name=lan1
+MACAddressPolicy=none

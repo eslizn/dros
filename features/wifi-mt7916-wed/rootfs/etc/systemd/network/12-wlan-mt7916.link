@@ -1,0 +1,8 @@
+# Keep predictable wlan0 (2.4 GHz) / wlan1 (5 GHz) kernel names on MT7916D DBDC
+# and preserve factory EEPROM MAC addresses required for AN7581 NPU WED offload.
+[Match]
+Type=wlan
+
+[Link]
+NamePolicy=keep kernel
+MACAddressPolicy=none

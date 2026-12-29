@@ -71,7 +71,7 @@ def render_its(
     """Render an external-data FIT source (.its) compatible with uboot-an758x and ubiblock."""
     resolved_dtb = dtb_path or board.dtb
     loadaddr = board.kernel_loadaddr
-    board_compat = compatible or board.id.replace("_", ",")
+    board_compat = compatible or board.id.replace("_", ",", 1)
     return f"""/dts-v1/;
 
 / {{
@@ -176,6 +176,19 @@ def _read_fdt_uint(itb_path: Path, node: str, prop: str) -> int:
     return int(result.stdout.strip())
 
 
+def _detect_dtb_primary_compatible(dtb_path: Path) -> str | None:
+    res = subprocess.run(
+        ["fdtget", str(dtb_path), "/", "compatible"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        return None
+    tokens = res.stdout.strip().split()
+    return tokens[0] if tokens else None
+
+
 def pack_fit_image(
     board: ResolvedBoard,
     *,
@@ -219,6 +232,7 @@ def pack_fit_image(
     shutil.copy2(rootfs_squashfs_path, staged_rootfs)
     rootfs_padded_size = _pad_file_to_alignment(staged_rootfs, FIT_ALIGN_BYTES)
 
+    resolved_compat = compatible or _detect_dtb_primary_compatible(staged_dtb)
     its_path = work_dir / "board.its"
     its_text = render_its(
         board,
@@ -226,7 +240,7 @@ def pack_fit_image(
         dtb_path=staged_dtb.name,
         initramfs_path=staged_initramfs.name,
         rootfs_path=staged_rootfs.name,
-        compatible=compatible,
+        compatible=resolved_compat,
     )
     its_path.write_text(its_text, encoding="utf-8")
 

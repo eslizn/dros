@@ -23,11 +23,13 @@ UPGRADE = ROOT / "packages/fit-ubi-upgrade/sbin/fit-sysupgrade"
 def test_pon_init(tmp_path, mode, device):
     src = ROOT / "packages/airoha-pon-userspace"
     conf = tmp_path / "pon.conf"
-    conf.write_text((src / "etc/pon/pon.conf").read_text().replace("mode ''", f"mode '{mode}'"))
+    conf.write_text(
+        (src / "etc/airoha-pon/pon.conf").read_text().replace("mode ''", f"mode '{mode}'")
+    )
     result = subprocess.check_output(
         ["sh", "-ec", 'ponctl(){ :; }; ip(){ printf "%s" "$3"; }; . "$0"',
          src / "libexec/pon-line-init", "line0"],
-        env=dict(os.environ, PON_CONF_FILE=str(conf)), text=True,
+        env=dict(os.environ, PON_CONF_FILE=str(conf), PON_SKIP_NETDEV_WAIT="1"), text=True,
     )
     assert result == device
 

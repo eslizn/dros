@@ -428,17 +428,26 @@ def run_qemu_acceptance(
                 out = con.run_cmd(
                     "for s in systemd-networkd ssh nftables dnsmasq; do "
                     "echo SVC_${s}=$(systemctl is-active $s); done; "
-                    "for i in pon0 lan1 lan2 lan3 lan4; do "
+                    "echo FAILED_UNITS=$(systemctl --failed --no-legend | wc -l); "
+                    "grep -qi ':0035 ' /proc/net/udp /proc/net/udp6 2>/dev/null "
+                    "&& echo DNS_PORT53=listening || echo DNS_PORT53=missing; "
+                    "echo IPV4_FWD=$(cat /proc/sys/net/ipv4/ip_forward); "
+                    "echo IPV6_FWD=$(cat /proc/sys/net/ipv6/conf/all/forwarding); "
+                    "for i in wan pon0 lan1 lan2 lan3 lan4; do "
                     'ip link add "$i" type dummy 2>/dev/null || true; done; '
                     "nft -c -f /etc/nftables.conf && echo NFT_DRYRUN_PASS; "
-                    "for i in pon0 lan1 lan2 lan3 lan4; do "
+                    "for i in wan pon0 lan1 lan2 lan3 lan4; do "
                     'ip link del "$i" 2>/dev/null || true; done',
                     "SVCS",
                 )
                 _assert_marker_contains(out, "SVCS", "SVC_systemd-networkd=active")
-                _assert_marker_contains(out, "SVCS", "SVC_dnsmasq=active")
                 _assert_marker_contains(out, "SVCS", "SVC_ssh=active")
                 _assert_marker_contains(out, "SVCS", "SVC_nftables=active")
+                _assert_marker_contains(out, "SVCS", "SVC_dnsmasq=active")
+                _assert_marker_contains(out, "SVCS", "FAILED_UNITS=0")
+                _assert_marker_contains(out, "SVCS", "DNS_PORT53=listening")
+                _assert_marker_contains(out, "SVCS", "IPV4_FWD=1")
+                _assert_marker_contains(out, "SVCS", "IPV6_FWD=1")
                 _assert_marker_contains(out, "SVCS", "NFT_DRYRUN_PASS")
                 results["checks"]["services"] = "ok"
                 # DNS A localhost query over loopback, independent of WAN availability.
@@ -453,19 +462,27 @@ def run_qemu_acceptance(
                 results["checks"]["dns"] = "ok"
 
                 out = con.run_cmd(
+                    "if [ -x /usr/sbin/airoha-pond ]; then "
+                    "echo HAS_PON=1; "
+                    "echo PON_SVC_ENABLED=$(systemctl is-enabled airoha-pond@line0.service); "
                     "/usr/sbin/airoha-pond --help >/dev/null && echo POND_OK; "
                     "/usr/sbin/ponctl --help >/dev/null && echo PONCTL_OK; "
-                    "timeout 2 /usr/sbin/airoha-pond --config /etc/pon/pon.conf --line line0 "
-                    "|| true",
+                    "timeout 2 /usr/sbin/airoha-pond --config /etc/airoha-pon/pon.conf "
+                    "--line line0 || true; "
+                    "else echo HAS_PON=0; fi",
                     "PON",
                 )
-                _assert_marker_contains(out, "PON", "POND_OK")
-                _assert_marker_contains(out, "PON", "PONCTL_OK")
-                _assert_marker_contains(out, "PON", "PON agent selected OMCI")
-                results["checks"]["pon_tools"] = "ok"
+                if "HAS_PON=1" in out:
+                    _assert_marker_contains(out, "PON", "PON_SVC_ENABLED=enabled")
+                    _assert_marker_contains(out, "PON", "POND_OK")
+                    _assert_marker_contains(out, "PON", "PONCTL_OK")
+                    _assert_marker_contains(out, "PON", "PON agent selected OMCI")
+                    results["checks"]["pon_tools"] = "ok"
+                else:
+                    results["checks"]["pon_tools"] = "skipped"
 
                 out = con.run_cmd(
-                    "apt-cache policy airoha-pon-modules initramfs-overlay-ubi",
+                    "apt-cache policy initramfs-overlay-ubi",
                     "APT_HOLD",
                 )
                 if not re.search(r"(?m)^\s*(?:\*{3}\s+)?\S+\s+-1\s*$", out):

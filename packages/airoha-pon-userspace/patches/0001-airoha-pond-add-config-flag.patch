@@ -1,7 +1,7 @@
 From: DROS <maintainers@dros.invalid>
-Subject: [PATCH] airoha-pond: add --config flag defaulting to /etc/pon/pon.conf
+Subject: [PATCH] airoha-pond: add --config flag defaulting to /etc/airoha-pon/pon.conf
 
-Allow airoha-pond to read the Debian FHS configuration file /etc/pon/pon.conf
+Allow airoha-pond to read the Debian FHS configuration file /etc/airoha-pon/pon.conf
 (or an explicit path via --config PATH) instead of hardcoded /etc/config/pon.
 
 X-Upstream-Source: pbs05/openwrt-pon-userspace
@@ -28,7 +28,7 @@ index 1111111..2222222 100644
  fn execute_daemon(arguments: &[String]) -> io::Result<()> {
      match arguments {
 -        [flag, line] if flag == "--line" => run_line(Path::new("/etc/config/pon"), line),
-+        [flag, line] if flag == "--line" => run_line(Path::new("/etc/pon/pon.conf"), line),
++        [flag, line] if flag == "--line" => run_line(Path::new("/etc/airoha-pon/pon.conf"), line),
 +        [cflag, path, flag, line] if cflag == "--config" && flag == "--line" => {
 +            run_line(Path::new(path), line)
 +        }

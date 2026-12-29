@@ -1,8 +1,9 @@
 apiVersion: dros.io/v1alpha1
 kind: Feature
 id: offload-airoha-ppe
-description: "Airoha AN7581 NPU PPE hardware offload (wired firmware by default; overridden when wifi-mt7916-wed is enabled)."
+description: "Airoha AN7581 NPU PPE hardware offload and GDM1 DSA conduit netdev policy (wired firmware by default; overridden when wifi-mt7916-wed is enabled)."
 packages:
   - airoha-en7581-npu-firmware
+rootfs_dir: rootfs
 kconfig: []
 notes: "Mutually exclusive with wifi-mt7916-wed via Debian virtual package Provides/Conflicts: airoha-npu-firmware."
