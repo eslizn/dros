@@ -19,7 +19,7 @@ kernel_streams:
     enabled: true
     upstream: linux-6.18
     patch_dir: patches/6.18
-    description: "Linux 6.18 LTS primary production stream (aligned with pbs05/ponwrt)"
+    description: "Linux 6.18 LTS primary production stream (openwrt/openwrt + internalized dros/airoha-pon)"
 
   - id: next-lts
     tier: 2

@@ -44,13 +44,16 @@ capabilities:
 | Feature ID | 默认启用 | 说明 | 核心包 / 内核配置 |
 | :--- | :---: | :--- | :--- |
 | `router-core` | 随板声明 | 原生 Debian 路由底座（网络、防火墙、PPPoE、DHCPv4/RA、`dnsmasq-base` DNS 缓存转发、UBI Overlay 启动与升级） | `nftables`, `ppp`, `dnsmasq-base`, `initramfs-overlay-ubi`, `fit-ubi-upgrade`, `CONFIG_WIREGUARD=m` |
-| `pon-airoha-xpon` | 随板声明 | Airoha AN7581 xPON MAC 驱动与 Rust OMCI/OAM 代理（`/etc/airoha-pon/pon.conf`，自动启用 `airoha-pond@line0`） | `airoha-pon-modules`, `airoha-pon-userspace` |
+| `pon-core` | 依赖自动引入 | 通用纯 C11 PON 用户态栈（`/etc/pon/pon.conf`，启用 `pond@line0.service`，`20-pon0.network`，`10-pon0.nft`） | `pon-userspace`（`pond` + `ponctl`） |
+| `pon-airoha-xpon` | 随板声明 | Airoha AN7581 xPON 硬件适配（`requires: [pon-core]`，内化 GPL-2.0 驱动 + `10-pon0-gdm2.link`） | `airoha-pon-modules` |
 | `pon-frontend-paged-bosa` | 随板声明 | GN28L95 / UX3363 分页 BOSA 光前端支持 | 内置模块于 `airoha-pon-modules` |
 | `offload-airoha-ppe` | 随板声明 | Airoha NPU PPE 有线硬件流表卸载与 `gdm1` 主口策略（与 Wi-Fi WED 固件自动互斥） | `airoha-en7581-npu-firmware` |
 | `phy-maxlinear-gpy211` | 随板声明 | MaxLinear GPY211C 外置 2.5GbE PHY（`gdm4` → `lan1`） | `CONFIG_MAXLINEAR_GPHY=y` |
 | `wifi-mt7916-wed` | 随板声明 | MediaTek MT7916D Wi-Fi 6 AP（含双频 `hostapd` 模板）与 AN7581 NPU WED 无线硬件卸载 | `hostapd`, `iw`, `wireless-regdb`, `airoha-mt76-modules`, `airoha-en7581-mt7916-npu-firmware` |
 | `usb3-storage` | 随板声明 | USB 3.0 主机控制器、移动存储（`FAT`/`exFAT`/`NTFS3`）与 USB 网卡/4G-5G 共享备份 WAN | `CONFIG_USB_XHCI_MTK=m`, `CONFIG_USB_STORAGE=m`, `CONFIG_NTFS3_FS=m`, `CONFIG_USB_RTL8152=m`, `CONFIG_USB_NET_CDC_NCM=m`, `CONFIG_USB_NET_RNDIS_HOST=m` |
 | `voip-fxs-pcm` | 否（可选） | VoIP FXS/PCM 语音预留（AN7581 ASoC PCM 模块 + `baresip-core`） | `baresip-core`, `alsa-utils`, `CONFIG_SND_SOC=m` |
+
+> **依赖自动展开**：`dros_build.loader` 会在解析板卡 `capabilities:` 时对 `FeatureSpec.requires` 执行拓扑 DFS 展开（先置依赖项、去重；缺省引用或循环依赖均立即报 `ValueError`）。例如板卡只需声明 `pon-airoha-xpon`，即可自动按 `pon-core -> pon-airoha-xpon` 顺序合入配置与软件包。
 
 ---
 
@@ -87,14 +90,14 @@ capabilities:
 | `0x2010` | `0x0008` (8 B) | `fiberhome_pon_serial` | 解码后的 8 字节 ONU PON 序列号（4 字节厂商 ID + 4 字节序列） |
 | `0x2020` | `0x0020` (32 B) | `fiberhome_device_serial` | 定长 NUL 结尾产品序列号 |
 
-> **FHS 说明**：DROS 不生成 OpenWrt 的 `/etc/board.json`。硬件 MAC、光校准和 MT7916 EEPROM 全部由内核通过设备树 `nvmem-cells` 原生读取；如需在用户态覆盖 PON 序列号/LOID，直接编辑 `/etc/airoha-pon/pon.conf`。
+> **FHS 说明**：DROS 不生成 OpenWrt 的 `/etc/board.json`。硬件 MAC、光校准和 MT7916 EEPROM 全部由内核通过设备树 `nvmem-cells` 原生读取；如需在用户态覆盖 PON 序列号/LOID，直接编辑标准 INI 文件 `/etc/pon/pon.conf`。
 
 ---
 
 ## 5. 扩展新设备标准操作步骤（SOP）
 
 ### 场景 A：新增同平台 `AN7581` 设备（如 `HG5585F-USB-SFP` 或 `ZN504XG-D`）
-1. 确认 `targets/airoha/an7581/dts/` 中已从 `ponwrt` 同步对应 `.dts`（若为新增节点，确保已加入内核 DTS `Makefile` 编译列表）；
+1. 确认 `targets/airoha/an7581/dts/` 中已存在对应 `.dts`（非内化共享 DTS 可经 `upstream sync-openwrt` 从 `openwrt/openwrt` 同步；内化清单见 `dts/internalized-dts.txt`）；
 2. 新建 `boards/<vendor>/<model>/board.yaml`（推荐 `inherits` 现有公共母板），准确填写 `kind: Board`、`kernel_loadaddr`、`dtb`、`flash`、`nvmem` 与 `lan_ports`；
 3. 按实际硬件勾选 `capabilities`（纯有线不要勾选 `wifi-mt7916-wed`；若与母板不同，支持 `!<cap>` 移除继承项）；
 4. 在 `matrix.yaml` 中加入新设备条目，依次执行校验、镜像构建与 QEMU 验收：
@@ -105,7 +108,13 @@ capabilities:
    PYTHONPATH=tools python3 -m dros_build verify qemu --image out/dros-trixie-6.18-<new_board_id>.itb --kernel build/kernel/artifacts/Image --json
    ```
 
-### 场景 B：新增异构 SoC 平台（如 `AN7583`、`RTL9617C`）
-1. 在 `targets/<soc>/<subtarget>/` 下创建 `target.yaml`、`kconfig/base.config`、`dts/` 和 `patches/<kver>/{00-mainline-backports,10-upstream-ponwrt,20-custom}/`；
-2. 在 `upstreams.lock.yaml` 中登记该平台对应的上游源码/驱动仓库；
-3. 新增平台专属 Feature（如 `pon-rtl9617c`），随后按场景 A 添加设备 `board.yaml` 即可接入统一构建矩阵。
+### 场景 B：新增异构 PON SoC 平台（如 `AN7583`、`RTL9617C`）
+1. 在 `targets/<soc>/<subtarget>/` 下创建 `target.yaml`、`kconfig/base.config`、`dts/` 和 `patches/<kver>/{00-mainline-backports,10-openwrt-bsp,20-custom}/`；
+2. 在 `upstreams.lock.yaml` 中登记该平台对应的官方上游仓库；
+3. **接入通用 PON 栈（实现 `struct pon_hal_ops` 后端）**：无需重写 OMCI/OAM 协议栈或 `pond`/`ponctl`，只需在 `packages/pon-userspace/src/hal/` 新增 `hal_<soc>.c` 并实现 `packages/pon-userspace/src/include/pon/hal.h` 中的 `pon_hal_ops_t` 接口：
+   - **生命周期与身份**：`open`、`close`、`read_hw_identity`（填充 `active_serial`、`dt_model`、`chipset_id`、`os_version` 供三级默认值推导）；
+   - **模式与注册参数**：`get_mode`、`set_mode`、`set_identity`、`get_identity_text`；
+   - **数据通路与密钥**：`read_datapath`、`apply_datapath`（成功返回 `0`，等待 Alloc-ID 返回 `-EAGAIN`，其他失败返回负 `errno`）、`clear_datapath`、`install_omci_msk`、`set_service_ready`；
+   - **可观测输出**：`format_status`（输出文本或 JSON 格式光功率 DOM 与注册状态）；
+   - 在 `src/hal/hal_registry.c` 注册驱动名（对应 `/etc/pon/pon.conf` 的 `driver = <name>`），并在 `Makefile` 加入编译目标。
+4. 新增平台专属 Feature（如 `features/pon-rtl9617c/feature.yaml`），声明 `requires: [pon-core]`，并携带该 SoC 专属的内核模块与 `.link` 命名规则，随后按场景 A 添加设备 `board.yaml` 即可复用完整的 `pond`、`ponctl` 与构建矩阵。

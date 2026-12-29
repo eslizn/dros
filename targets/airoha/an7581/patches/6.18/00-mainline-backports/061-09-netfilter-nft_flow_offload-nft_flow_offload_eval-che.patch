@@ -3,9 +3,7 @@ From: Bohdan Chubuk <chbgdn@gmail.com>
 Date: Sun, 26 Jul 2026 01:24:57 +0300
 Subject: [PATCH 09/14] netfilter: nft_flow_offload: nft_flow_offload_eval:
  check thoff==0
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
-X-Upstream-Path: target/linux/generic/pending-6.18/675-09-netfilter-nft_flow_offload-nft_flow_offload_eval-che.patch
+X-Upstream-Source: dros/airoha-pon
 
 In case of flow through bridge, when evaluating traffic with double vlan,
 pppoe and pppoe-in-q. In this case thoff will be valid only when meta has

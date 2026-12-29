@@ -1,8 +1,8 @@
 From: Felix Fietkau <nbd@nbd.name>
 Date: Thu, 15 Oct 2026 12:00:00 +0200
 Subject: [PATCH] wifi: cfg80211: add the flow key and flow description types
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
+X-Upstream-Source: openwrt/openwrt
+X-Upstream-Commit: 40216cca3332c8b60d73af2645280007caf796a6
 X-Upstream-Path: target/linux/generic/pending-6.18/797-00-wifi-cfg80211-add-the-flow-key-and-flow-description-.patch
 
 The PPE driver of mtk_eth_soc describes an offloaded flow to the

@@ -30,7 +30,7 @@ from dros_build.sync import (
     check_upstream_updates,
     configure_kernel_tracking,
     fetch_upstreams,
-    sync_ponwrt_patches_and_dts,
+    sync_openwrt_patches_and_dts,
     verify_patch_queue_clean,
 )
 
@@ -228,11 +228,11 @@ def _cmd_upstream_fetch(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_upstream_sync_ponwrt(args: argparse.Namespace) -> int:
+def _cmd_upstream_sync_openwrt(args: argparse.Namespace) -> int:
     repo_root = find_repo_root(Path(args.repo_root) if args.repo_root else None)
-    result = sync_ponwrt_patches_and_dts(
+    result = sync_openwrt_patches_and_dts(
         repo_root,
-        ponwrt_dir=Path(args.ponwrt_dir) if args.ponwrt_dir else None,
+        openwrt_dir=Path(args.openwrt_dir) if args.openwrt_dir else None,
         kernel_stream=args.kernel_stream,
         verify_tree=Path(args.verify_tree) if args.verify_tree else None,
     )
@@ -240,7 +240,9 @@ def _cmd_upstream_sync_ponwrt(args: argparse.Namespace) -> int:
         print(json.dumps(result, indent=2, default=_json_default))
     else:
         print(
-            f"Synced DTS ({result['dts_count']} files) from ponwrt @ {result['ponwrt_commit']}"
+            f"Synced DTS ({result['dts_count']} files, "
+            f"{len(result.get('preserved_dts_files', []))} internalized preserved) "
+            f"from openwrt/openwrt @ {result['openwrt_commit']}"
         )
         if result.get("patches_synced"):
             summary = ", ".join(
@@ -437,13 +439,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_ufetch.add_argument("--json", action="store_true")
     p_ufetch.set_defaults(func=_cmd_upstream_fetch)
     p_usync = usub.add_parser(
-        "sync-ponwrt", help="Sync AN7581 DTS and 3-layer patch queue from ponwrt"
+        "sync-openwrt",
+        help="Sync AN7581 DTS and 3-layer patch queue from openwrt/openwrt",
     )
-    p_usync.add_argument("--ponwrt-dir", default=None)
+    p_usync.add_argument("--openwrt-dir", default=None)
     p_usync.add_argument("--kernel-stream", default="6.18")
     p_usync.add_argument("--verify-tree", default=None)
     p_usync.add_argument("--json", action="store_true")
-    p_usync.set_defaults(func=_cmd_upstream_sync_ponwrt)
+    p_usync.set_defaults(func=_cmd_upstream_sync_openwrt)
     p_uver = usub.add_parser(
         "verify-patches", help="Verify 3-layer patch queue applies with zero fuzz/offset"
     )

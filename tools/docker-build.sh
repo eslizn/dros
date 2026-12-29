@@ -51,8 +51,6 @@ elif ! docker image inspect "${IMAGE}" >/dev/null 2>&1; then
 fi
 
 mkdir -p \
-    "${REPO_ROOT}/build/.cargo-registry" \
-    "${REPO_ROOT}/build/.cargo-git" \
     "${REPO_ROOT}/out"
 
 # Prepend IMAGE before user command args, then prepend docker run options so
@@ -76,8 +74,6 @@ exec docker run \
     --rm \
     --privileged \
     -v "${REPO_ROOT}:/workspace" \
-    -v "${REPO_ROOT}/build/.cargo-registry:/opt/cargo/registry" \
-    -v "${REPO_ROOT}/build/.cargo-git:/opt/cargo/git" \
     -e "HOST_UID=$(id -u)" \
     -e "HOST_GID=$(id -g)" \
     "$@"

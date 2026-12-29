@@ -3,9 +3,8 @@ From: Daniel Golle <daniel@makrotopia.org>
 Date: Thu, 23 Apr 2026 15:19:04 +0100
 Subject: [PATCH 5/9] net: ethernet: mtk_eth_soc: add per-conduit DSA user-port
  queue map
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
-X-Upstream-Path: target/linux/generic/pending-6.18/795-05-net-ethernet-mtk_eth_soc-add-per-conduit-DSA-user-po.patch
+X-Upstream-Source: dros/airoha-pon
+X-Origin-Note: Rebased against Linux 6.18.71 from openwrt/openwrt target/linux/generic/pending-6.18/795-05-net-ethernet-mtk_eth_soc-add-per-conduit-DSA-user-po.patch
 
 Today the driver maps every DSA user port to QDMA TX queue
 dp->index + 3 at three call sites (link-speed notifier, SW TX

@@ -2,8 +2,8 @@ From 95133a416809c7e822da4023b7f4193ef2620796 Mon Sep 17 00:00:00 2001
 From: Lorenzo Bianconi <lorenzo.bianconi@oss.qualcomm.com>
 Date: Thu, 6 Aug 2026 23:09:03 +0200
 Subject: [PATCH] net: pass net_device_path_ctx to dev_fill_forward_path()
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
+X-Upstream-Source: openwrt/openwrt
+X-Upstream-Commit: 40216cca3332c8b60d73af2645280007caf796a6
 X-Upstream-Path: target/linux/generic/backport-6.18/706-01-v7.3-net-pass-net_device_path_ctx-to-dev_fill_forward_path.patch
 
 Refactor dev_fill_forward_path() to take a struct net_device_path_ctx

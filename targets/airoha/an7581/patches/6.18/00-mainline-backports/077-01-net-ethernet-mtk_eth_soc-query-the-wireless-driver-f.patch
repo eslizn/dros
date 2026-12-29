@@ -2,9 +2,8 @@ From: Felix Fietkau <nbd@nbd.name>
 Date: Sun, 30 Aug 2026 01:44:29 +0200
 Subject: [PATCH] net: ethernet: mtk_eth_soc: query the wireless driver for the
  flow TID
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
-X-Upstream-Path: target/linux/generic/pending-6.18/797-01-net-ethernet-mtk_eth_soc-query-the-wireless-driver-f.patch
+X-Upstream-Source: dros/airoha-pon
+X-Origin-Note: Modified for AN7581/PON queue relative to openwrt/openwrt target/linux/generic/pending-6.18/797-01-net-ethernet-mtk_eth_soc-query-the-wireless-driver-f.patch
 
 Packets that the PPE forwards to a WLAN station bypass the wireless
 stack, so the SCS and MSCS rules of the station are not applied to

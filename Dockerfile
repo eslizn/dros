@@ -30,7 +30,6 @@ RUN set -eu; \
         fakeroot \
         file \
         flex \
-        g++-aarch64-linux-gnu \
         gcc-aarch64-linux-gnu \
         git \
         gzip \
@@ -58,17 +57,6 @@ RUN set -eu; \
 
 RUN python3 -m pip install --no-cache-dir --break-system-packages \
         "PyYAML>=6.0" pytest ruff
-
-# Install Rust stable via rustup because openwrt-pon-userspace uses Cargo.lock v4,
-# which Ubuntu 24.04's apt cargo (1.75) cannot parse.
-ENV RUSTUP_HOME=/opt/rustup \
-    CARGO_HOME=/opt/cargo \
-    PATH=/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-        | sh -s -- -y --profile minimal --default-toolchain stable \
-    && rustup target add aarch64-unknown-linux-gnu \
-    && chmod -R a+rX /opt/rustup /opt/cargo
 
 RUN git config --system --add safe.directory '*'
 

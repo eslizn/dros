@@ -4,9 +4,9 @@
 
 ## 1. 上下游现状分析
 
-烽火 `HG5585F`（及部分变体）带有 RJ11 语音电话口（FXS）。当前 Linux 6.18 与 `pbs05/ponwrt` 生态对 AN7581 语音子系统的支持处于**“SoC 控制器就绪、板级 SLIC 缺失”**阶段：
+烽火 `HG5585F`（及部分变体）带有 RJ11 语音电话口（FXS）。当前 Linux 6.18 与 DROS 内化补丁队列对 AN7581 语音子系统的支持处于**“SoC 控制器就绪、板级 SLIC 缺失”**阶段：
 
-- **已就绪（SoC 层）**：`pbs05/ponwrt` 的 `patches-6.18`（编号 `250–252`，源自 Christian Marangi 主线提交）已包含：
+- **已就绪（SoC 层）**：`targets/airoha/an7581/patches/6.18/10-openwrt-bsp/`（编号 `250–252`，源自 Christian Marangi 提交，标记 `dros/airoha-pon` / `openwrt/openwrt`）已包含：
   - `sound/soc/airoha/an7581-pcm.c`（寄存器 `pcm@1fbd0000`，支持 8 kHz / 16 kHz 采样、2.048 MHz ZSI/PCM 时钟、最多 32 通道、8/16-bit 线性采样）；
   - `an7581-afe` 音频前端平台驱动。
 - **待逆向补齐（板级层）**：开源设备树中尚未声明 `HG5382A` / `HG5585F` 主板上外挂的 **SLIC 语音编解码芯片**型号（常见方案为 MaxLinear/Lantiq `PEF3201`/`PEF3100x`、Microsemi `Le964x` 或 Skyworks `Si3217x`）及其 SPI/ZSI 片选、复位 GPIO、中断引脚与供电控制。
@@ -54,7 +54,7 @@
 - **音频与信令对接**：
   - 媒体后端直接采用 `alsa` 模块（G.711 A-law/μ-law、G.722）；
   - 运营商 IMS/VoIP 专网 VLAN（如常见的 VLAN 46 / DHCP Option 120）通过 `systemd-networkd` 独立接口配置路由与策略；
-  - 摘挂机、拨号 DTMF 与振铃控制由后续独立的极简 Rust/C 守护进程对接 SLIC 驱动 sysfs/input/gpioevent 事件后驱动 `baresip` `ctrl_tcp` 或本地 socket 接口。
+  - 摘挂机、拨号 DTMF 与振铃控制由后续独立的极简 C 守护进程对接 SLIC 驱动 sysfs/input/gpioevent 事件后驱动 `baresip` `ctrl_tcp` 或本地 socket 接口。
 
 ---
 

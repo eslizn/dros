@@ -2,9 +2,7 @@ From 4dd6894292d8660909db43b37d66f74efc5316ec Mon Sep 17 00:00:00 2001
 From: Eric Woudstra <ericwouds@gmail.com>
 Date: Wed, 1 Jul 2026 03:19:07 +0300
 Subject: [PATCH 06/14] net: core: dev: Add dev_fill_bridge_path()
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
-X-Upstream-Path: target/linux/generic/pending-6.18/675-06-net-core-dev-Add-dev_fill_bridge_path.patch
+X-Upstream-Source: dros/airoha-pon
 
 New function dev_fill_bridge_path(), similar to dev_fill_forward_path().
 It handles starting from a bridge port instead of the bridge master.

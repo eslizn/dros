@@ -7,7 +7,7 @@ provides:
   - airoha-npu-firmware
 conflicts:
   - airoha-npu-firmware
-description: "Mutually exclusive Airoha EN7581 NPU firmware packages (wired linux-firmware vs MT7916 Wi-Fi offload hardened RV32 firmware from pbs05/ponwrt)."
+description: "Mutually exclusive Airoha EN7581 NPU firmware packages (wired linux-firmware vs internalized MT7916 Wi-Fi offload hardened RV32 firmware)."
 variants:
   - name: airoha-en7581-npu-firmware
     version: "20261228-1"
@@ -19,14 +19,16 @@ variants:
         dest: /lib/firmware/airoha/en7581_npu_rv32.bin
   - name: airoha-en7581-mt7916-npu-firmware
     version: "20261228-5"
-    upstream: ponwrt
+    upstream: internalized
     hardening_tools_dir: tools
     hardening_passes:
       - tdma_length_guard.py
       - pipeline_order.py
       - tdma_enqueue_lock.py
     files:
-      - src: files/en7581_MT7916_npu_data.bin
+      - src: blobs/en7581_MT7916_npu_data.bin
         dest: /lib/firmware/airoha/en7581_MT7916_npu_data.bin
-      - src: en7581_MT7916_npu_rv32.bin
+        sha256: "11013d492120f406586413bad2689305f2713da2f0ebdde21feaf03fc93b0e3a"
+      - src: blobs/en7581_MT7916_npu_rv32.bin
         dest: /lib/firmware/airoha/en7581_MT7916_npu_rv32.bin
+        sha256: "d74aa2f81214fda24725529a6000bb05c22c2da6f40dfd63f0c20ef067db08af"

@@ -49,7 +49,6 @@ jobs:
             packages/initramfs-overlay-ubi/scripts/dros-ubi \
             packages/initramfs-overlay-ubi/scripts/local-bottom/overlay-ubi \
             packages/initramfs-overlay-ubi/sbin/apt-restore-packages \
-            packages/airoha-pon-userspace/libexec/pon-line-init \
             packages/fit-ubi-upgrade/sbin/fit-sysupgrade \
             features/wifi-mt7916-wed/rootfs/usr/libexec/nft-flowtable-wlan-hook \
             tools/hw-probe/extract-voip-hw.sh \
@@ -99,21 +98,11 @@ jobs:
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
             build-essential patch file pkg-config curl ca-certificates \
-            gcc-aarch64-linux-gnu g++-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
             libc6-dev-arm64-cross bc bison flex libssl-dev libelf-dev dwarves \
             kmod cpio xz-utils zstd device-tree-compiler u-boot-tools \
             dpkg-dev fakeroot rsync
           python3 -m pip install "PyYAML>=6.0"
-          if [ -d "$HOME/.cargo/bin" ]; then
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-            export PATH="$HOME/.cargo/bin:$PATH"
-          fi
-          if ! command -v rustup >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-            export PATH="$HOME/.cargo/bin:$PATH"
-          fi
-          rustup target add aarch64-unknown-linux-gnu
 
       - name: Fetch locked upstream sources and firmware
         run: PYTHONPATH=tools python3 -m dros_build upstream fetch

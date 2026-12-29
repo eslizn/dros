@@ -12,26 +12,26 @@ from dros_build.kernel import _source_stamp
 from dros_build.loader import load_all_boards
 from dros_build.qemu_verify import _assert_marker_contains
 from dros_build.rootfs import _render_customize_script
-from dros_build.sync import sync_ponwrt_patches_and_dts
+from dros_build.sync import sync_openwrt_patches_and_dts
 
 ROOT = Path(__file__).resolve().parents[2]
 OVERLAY = ROOT / "packages/initramfs-overlay-ubi/scripts/local-bottom/overlay-ubi"
 UPGRADE = ROOT / "packages/fit-ubi-upgrade/sbin/fit-sysupgrade"
 
 
-@pytest.mark.parametrize("mode,device", [("xgspon", "omci0"), ("epon-10g-1g", "oam0")])
-def test_pon_init(tmp_path, mode, device):
-    src = ROOT / "packages/airoha-pon-userspace"
-    conf = tmp_path / "pon.conf"
-    conf.write_text(
-        (src / "etc/airoha-pon/pon.conf").read_text().replace("mode ''", f"mode '{mode}'")
-    )
-    result = subprocess.check_output(
-        ["sh", "-ec", 'ponctl(){ :; }; ip(){ printf "%s" "$3"; }; . "$0"',
-         src / "libexec/pon-line-init", "line0"],
-        env=dict(os.environ, PON_CONF_FILE=str(conf), PON_SKIP_NETDEV_WAIT="1"), text=True,
-    )
-    assert result == device
+def test_pon_service_and_ini_config():
+    pkg_dir = ROOT / "packages/pon-userspace"
+    conf = (pkg_dir / "etc/pon/pon.conf").read_text(encoding="utf-8")
+    unit = (pkg_dir / "systemd/pond@.service").read_text(encoding="utf-8")
+    assert "[line.line0]" in conf
+    assert "[omci.line0]" in conf
+    assert "[oam.line0]" in conf
+    assert "ConditionPathExists=/etc/pon/pon.conf" in unit
+    assert "ExecStart=/usr/sbin/pond --config /etc/pon/pon.conf --line %i" in unit
+    assert "RestartPreventExitStatus=78" in unit
+    assert "ProtectKernelTunables" not in unit
+    assert "/etc/airoha-pon" not in conf
+    assert "/etc/airoha-pon" not in unit
 
 
 def test_migration_restarts(tmp_path):
@@ -92,7 +92,9 @@ def test_sync_failure_preserves_custom(tmp_path):
     (src / "patches-6.18").mkdir()
     (src / "patches-6.18/test.patch").touch()
     with pytest.raises(subprocess.CalledProcessError):
-        sync_ponwrt_patches_and_dts(tmp_path, ponwrt_dir=tmp_path, verify_tree=tmp_path/"missing")
+        sync_openwrt_patches_and_dts(
+            tmp_path, openwrt_dir=tmp_path, verify_tree=tmp_path / "missing"
+        )
     assert (custom / "local.patch").read_text() == "keep"
     assert not (tmp_path / "targets/airoha/an7581/dts/an7581-test.dts").exists()
 
@@ -169,3 +171,42 @@ def test_console_rejects_failed_command(tmp_path):
                 con.run_cmd("false; echo POND_OK", "FAIL", 2)
         finally:
             process.terminate()
+
+
+def test_qemu_failed_units_policy() -> None:
+    from dros_build.qemu_verify import _evaluate_failed_units
+
+    clean = "FAILED_UNITS=0\nFAILED_LIST=\nHAS_PON_BIN=0\n"
+    assert _evaluate_failed_units(clean) == ([], "absent")
+
+    pon_ex_config = (
+        "FAILED_UNITS=1\n"
+        "FAILED_LIST=pond@line0.service \n"
+        "HAS_PON_BIN=1\n"
+        "POND_SVC_ACTIVE=failed\n"
+        "POND_SVC_STATUS=78\n"
+        "POND_SVC_RESULT=exit-code\n"
+        "POND_SVC_NRESTARTS=0\n"
+    )
+    units, state = _evaluate_failed_units(pon_ex_config)
+    assert units == ["pond@line0.service"]
+    assert "ex_config_78_no_restart" in state
+
+    for _bad_label, bad_out in (
+        (
+            "extra_unit",
+            pon_ex_config.replace("FAILED_UNITS=1", "FAILED_UNITS=2").replace(
+                "pond@line0.service ", "pond@line0.service ssh.service "
+            ),
+        ),
+        ("wrong_status", pon_ex_config.replace("POND_SVC_STATUS=78", "POND_SVC_STATUS=1")),
+        (
+            "wrong_result",
+            pon_ex_config.replace("POND_SVC_RESULT=exit-code", "POND_SVC_RESULT=timeout"),
+        ),
+        ("restarted", pon_ex_config.replace("POND_SVC_NRESTARTS=0", "POND_SVC_NRESTARTS=1")),
+        ("other_unit", pon_ex_config.replace("pond@line0.service", "dnsmasq.service")),
+        ("no_pon_bin", pon_ex_config.replace("HAS_PON_BIN=1", "HAS_PON_BIN=0")),
+    ):
+        with pytest.raises(RuntimeError, match="unexpected failed units"):
+            _evaluate_failed_units(bad_out)

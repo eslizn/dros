@@ -11,10 +11,8 @@ from typing import Any
 import yaml
 
 DEFAULT_OUT_DIR = Path("build/debs/userspace")
-DEFAULT_CARGO = Path("/opt/cargo/bin/cargo")
+DEFAULT_CC = "aarch64-linux-gnu-gcc"
 DEFAULT_STRIP = "aarch64-linux-gnu-strip"
-DEFAULT_LINKER = "aarch64-linux-gnu-gcc"
-RUST_TARGET = "aarch64-unknown-linux-gnu"
 
 
 def _load_package_manifest(pkg_dir: Path) -> dict[str, Any]:
@@ -87,63 +85,17 @@ def _dpkg_deb_build(stage_dir: Path, out_deb: Path) -> Path:
     return out_deb
 
 
-def _resolve_cargo() -> str:
-    if DEFAULT_CARGO.is_file():
-        return str(DEFAULT_CARGO)
-    found = shutil.which("cargo")
-    if found:
-        return found
-    raise FileNotFoundError("cargo binary not found (checked /opt/cargo/bin/cargo and PATH)")
-
-
-def _apply_patch_in_dir(patch_file: Path, src_dir: Path) -> None:
-    patch_abs = patch_file.resolve()
-    subprocess.run(
-        ["patch", "-p1", "--batch", "--fuzz=0", "--dry-run", "-i", str(patch_abs)],
-        cwd=src_dir,
-        check=True,
-    )
-    subprocess.run(
-        ["patch", "-p1", "--batch", "--fuzz=0", "-i", str(patch_abs)],
-        cwd=src_dir,
-        check=True,
-    )
-
-
-def _build_rust_binary(
-    crate_dir: Path,
-    bin_name: str,
-    target_dir: Path,
-    *,
-    cargo_bin: str,
-    linker: str = DEFAULT_LINKER,
-) -> Path:
-    env = os.environ.copy()
-    env["CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER"] = linker
-    resolved_target_dir = target_dir.resolve()
-    env["CARGO_TARGET_DIR"] = str(resolved_target_dir)
-    # Keep Rust crates offline-friendly only when already cached; otherwise cargo fetches crates.
-    subprocess.run(
-        [cargo_bin, "build", "--release", "--locked", "--target", RUST_TARGET],
-        cwd=crate_dir,
-        env=env,
-        check=True,
-    )
-    built = resolved_target_dir / RUST_TARGET / "release" / bin_name
-    if not built.is_file():
-        raise FileNotFoundError(f"Expected compiled Rust binary not found: {built}")
-    return built
-
-
-def build_airoha_pon_userspace_deb(
+def build_pon_userspace_deb(
     repo_root: Path,
     out_dir: Path | None = None,
     *,
     work_dir: Path | None = None,
     source_dir: Path | None = None,
+    cc: str = DEFAULT_CC,
+    strip: str | None = DEFAULT_STRIP,
 ) -> Path:
-    """Patch openwrt-pon-userspace in a build copy, cross-compile Rust bins, and pack .deb."""
-    pkg_dir = repo_root / "packages" / "airoha-pon-userspace"
+    """Build pure-C11 pon-userspace in a staging copy and pack pon-userspace .deb."""
+    pkg_dir = repo_root / "packages" / "pon-userspace"
     manifest = _load_package_manifest(pkg_dir)
     name = str(manifest["name"])
     version = str(manifest["version"])
@@ -151,58 +103,51 @@ def build_airoha_pon_userspace_deb(
     depends = [str(d) for d in manifest.get("depends", [])]
     description = str(manifest["description"])
 
-    src_origin = source_dir or (repo_root / "build" / "sources" / "openwrt-pon-userspace")
+    src_origin = source_dir or pkg_dir
     if not src_origin.is_dir():
-        raise FileNotFoundError(f"Upstream source directory missing: {src_origin}")
+        raise FileNotFoundError(f"PON userspace source directory missing: {src_origin}")
 
     build_base = work_dir or (repo_root / "build" / "userspace")
-    src_copy = build_base / "openwrt-pon-userspace"
-    cargo_target_dir = build_base / "cargo-target"
+    src_copy = build_base / "pon-userspace"
     stage_dir = build_base / f"stage-{name}"
 
     for path in (src_copy, stage_dir):
         if path.exists():
             shutil.rmtree(path)
     build_base.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(src_origin, src_copy, ignore=shutil.ignore_patterns(".git"))
-
-    for patch_rel in manifest.get("patches", []):
-        if str(patch_rel).endswith(".patch"):
-            _apply_patch_in_dir(pkg_dir / str(patch_rel), src_copy)
-
-    cargo_bin = _resolve_cargo()
-    pond_bin = _build_rust_binary(
-        src_copy / "airoha-pon-daemons" / "src",
-        "airoha-pond",
-        cargo_target_dir,
-        cargo_bin=cargo_bin,
-    )
-    ponctl_bin = _build_rust_binary(
-        src_copy / "airoha-ponctl" / "src",
-        "ponctl",
-        cargo_target_dir,
-        cargo_bin=cargo_bin,
+    shutil.copytree(
+        src_origin,
+        src_copy,
+        ignore=shutil.ignore_patterns(".git", "build", "build-test"),
     )
 
-    stage_dir.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["make", f"CC={cc}", "all"], cwd=src_copy, check=True)
+
+    pond_bin = src_copy / "build" / "pond"
+    ponctl_bin = src_copy / "build" / "ponctl"
+    for built in (pond_bin, ponctl_bin):
+        if not built.is_file():
+            raise FileNotFoundError(f"Expected compiled C binary not found: {built}")
+
     usr_sbin = stage_dir / "usr" / "sbin"
     usr_bin = stage_dir / "usr" / "bin"
     usr_sbin.mkdir(parents=True, exist_ok=True)
     usr_bin.mkdir(parents=True, exist_ok=True)
 
-    dest_pond = usr_sbin / "airoha-pond"
+    dest_pond = usr_sbin / "pond"
     dest_ponctl = usr_sbin / "ponctl"
     shutil.copy2(pond_bin, dest_pond)
     shutil.copy2(ponctl_bin, dest_ponctl)
     os.chmod(dest_pond, 0o755)
     os.chmod(dest_ponctl, 0o755)
 
-    strip_bin = shutil.which(DEFAULT_STRIP)
-    if strip_bin:
-        subprocess.run([strip_bin, str(dest_pond), str(dest_ponctl)], check=True)
+    if strip:
+        strip_bin = shutil.which(strip)
+        if strip_bin:
+            subprocess.run([strip_bin, str(dest_pond), str(dest_ponctl)], check=True)
 
     pondctl_link = usr_bin / "pondctl"
-    pondctl_link.symlink_to("../sbin/airoha-pond")
+    pondctl_link.symlink_to("../sbin/ponctl")
 
     conffiles = _install_manifest_files(pkg_dir, stage_dir, manifest)
     _write_debian_metadata(
@@ -268,7 +213,7 @@ def build_userspace_packages(repo_root: Path, out_dir: Path | None = None) -> li
     """Build all 3 DROS userspace .deb packages into build/debs/userspace/."""
     final_out = out_dir or (repo_root / DEFAULT_OUT_DIR)
     return [
-        build_airoha_pon_userspace_deb(repo_root, out_dir=final_out),
+        build_pon_userspace_deb(repo_root, out_dir=final_out),
         build_initramfs_overlay_ubi_deb(repo_root, out_dir=final_out),
         build_fit_ubi_upgrade_deb(repo_root, out_dir=final_out),
     ]

@@ -1,0 +1,23 @@
+[Unit]
+Description=Generic PON OMCI/OAM protocol daemon (%i)
+Wants=systemd-modules-load.service systemd-udev-trigger.service
+After=systemd-modules-load.service systemd-udevd.service systemd-udev-trigger.service network-pre.target
+Before=systemd-networkd.service network.target
+ConditionPathExists=/etc/pon/pon.conf
+
+[Service]
+Type=simple
+RuntimeDirectory=pond
+ExecStart=/usr/sbin/pond --config /etc/pon/pon.conf --line %i
+ExecStopPost=-/bin/rm -f /run/pond.%i.sock
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=78
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_DAC_OVERRIDE
+
+[Install]
+WantedBy=multi-user.target

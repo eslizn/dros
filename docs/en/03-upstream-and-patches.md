@@ -53,40 +53,50 @@ PYTHONPATH=tools python3 -m dros_build upstream configure --channel latest-lts -
 | :--- | :--- | :--- |
 | `linux-6.18` | `git.kernel.org/.../stable/linux.git` (`linux-6.18.y`, pinned `6.18.71`) | Primary LTS kernel; packaged via `make modules_install INSTALL_MOD_STRIP=1` + `dpkg-deb -Zxz` into `linux-image-*.deb` |
 | `linux-next-lts` | `git.kernel.org/.../stable/linux.git` | Reserved slot for the next `kernel.org` `longterm` LTS branch |
-| `openwrt` | `openwrt/openwrt` (`main` @ `40216cca3332`) | Direct upstream for generic 6.18 backports and base AN7581 patches/DTS (164 shared patches + 27 shared DTS; reference only) |
-| `ponwrt` | `pbs05/ponwrt` (`master` @ `c2dec6dfb812`) | PON/FiberHome overlay on top of `openwrt/openwrt` (cloned on demand by `sync-ponwrt`; regular builds fetch only the 2 SHA256-verified MT7916 NPU blobs, with the 3 hardening scripts internalized under `packages/airoha-npu-firmware/tools/`) |
-| `openwrt-pon-drivers` | `pbs05/openwrt-pon-drivers` | Builds `airoha-pon-modules-<kver>.deb` (`airoha-xpon` + `paged-bosa`/`en7572`) |
+| `openwrt` | `openwrt/openwrt` (`main` @ `40216cca3332`) | Direct upstream for generic 6.18 backports and base AN7581 patches/DTS (`44` generic + `153` Airoha patches, `6` shared DTS) |
 | `airoha-mt76` | `openwrt/mt76` (`467ae2e3f190`) + 18 local patches | Tracks official `openwrt/mt76` directly with `packages/airoha-mt76-modules/patches/` (17 AN7581 MT7916 NPU/WED patches + Linux 6.18 compat patch) installed under `/lib/modules/<kver>/updates/` |
-| `openwrt-pon-userspace` | `pbs05/openwrt-pon-userspace` | Cross-compiles Rust `airoha-pond`/`ponctl` with a 5-line `--config` patch reading `/etc/airoha-pon/pon.conf` |
 | `linux-firmware` | `git.kernel.org/.../firmware/linux-firmware.git` (`release-tag`: `20261224`) | Tracked by official `YYYYMMDD` tags; provides SHA256-verified EN7581 NPU base firmware and MT7916 Wi-Fi 6 blobs |
 | `uboot-an758x` | `pbs05/uboot-an758x` | Bootloader and UBI layout contract reference (not rebuilt by main pipeline) |
 
-> **Symbol dependency**: `airoha-xpon` consumes exported symbols from `airoha-pon-frontends` via `KBUILD_EXTRA_SYMBOLS`, so `airoha-pon-frontends` is built first and packaged together into `airoha-pon-modules-<kver>.deb`.
+### Internalized Components (Zero Third-Party Fork Build Dependencies)
+
+| In-Tree Path | License / Origin | Role & Artifacts |
+| :--- | :--- | :--- |
+| `packages/airoha-pon-modules/` | `GPL-2.0-only` (see `ORIGIN.md`) | Internalized `src/airoha-pon-frontends/src`, `src/airoha-xpon/src`, and EN7572 firmware `A60993.elf.{pm,dm}`; built via `build_order` into `airoha-pon-modules-<kver>.deb` |
+| `packages/airoha-npu-firmware/{blobs,tools}/` | SHA-256 locked (`package.yaml`) | Internalized `en7581_MT7916_npu_{data,rv32}.bin` and 3 RV32 TDMA hardening passes; SHA-256 verified before hardening |
+| `packages/pon-userspace/` | ISO C11 (zero Rust/Cargo) | Pure-C11 `pond` / `ponctl` (`pondctl` symlink), packaged as `pon-userspace_0.4.0-1_arm64.deb` (`/etc/pon/pon.conf`) |
+| `targets/airoha/an7581/` | `X-Upstream-Source: dros/airoha-pon` | `95` PON/FiberHome/AN7581 patches (`00`: `35`, `10`: `60`) and `31` internalized DTS (`dts/internalized-dts.txt`) |
+
+> **Symbol dependency**: `airoha-xpon` consumes exported symbols from `airoha-pon-frontends` via `KBUILD_EXTRA_SYMBOLS`, so `build_pon_modules_deb` builds `src/airoha-pon-frontends/src` first and `src/airoha-xpon/src` second according to `build_order`, packaging both into `airoha-pon-modules-<kver>.deb`.
 
 ---
 
 ## 3. Three-Layer Zero-Fuzz Patch Queue
 
-Each SoC target stores patches per kernel stream (e.g. `targets/airoha/an7581/patches/6.18/`) and applies them strictly in lexicographical order across three layers:
+Each SoC target stores patches per kernel stream (e.g. `targets/airoha/an7581/patches/6.18/`) and applies them strictly in lexicographical order across three layers (`294` total patches today):
 
 ```text
 targets/airoha/an7581/patches/6.18/
-├── 00-mainline-backports/   # Stable driver backports from newer mainline (shrinks over time)
-├── 10-upstream-ponwrt/      # Synced from pbs05/ponwrt target/linux/airoha/patches-6.18/
-│                            # Every patch carries X-Upstream-Commit: <sha> provenance header
-└── 20-custom/               # Minimal DROS-specific patches (fitblk.c intentionally excluded)
+├── 00-mainline-backports/   # 79 patches: 44 openwrt/openwrt + 35 dros/airoha-pon
+├── 10-openwrt-bsp/          # 213 patches: 153 openwrt/openwrt + 60 dros/airoha-pon
+│                            # (single-dir interleaved sorted order, e.g. 607 -> 608 -> 609)
+└── 20-custom/               # 2 patches: minimal DROS patches (fitblk.c excluded)
 ```
 
-**Zero-fuzz rule**:
-- Every patch must pass `git apply --check` cleanly with zero fuzz and zero offset against the target kernel tree.
+**Provenance & zero-fuzz rule**:
+- Official patches carry `X-Upstream-Source: openwrt/openwrt`, `X-Upstream-Commit: <sha>`, and `X-Upstream-Path:`.
+- Internalized PON/FiberHome/AN7581 patches carry `X-Upstream-Source: dros/airoha-pon` (counted as valid provenance by `scan_patch_queue`).
+- Every patch must pass `git apply --check` and `patch --fuzz=0` cleanly with zero fuzz and zero offset against the target kernel tree.
 - Line-number drift is automatically refreshed and re-exported rather than carried forward as dirty patches.
 
 ---
 
 ## 4. Automated Upstream Tracking & Rebasing (`dros_build.sync`)
 
-1. **Check**: Scheduled weekly via `.github/workflows/upstream-sync.yml` or invoked locally with `python3 -m dros_build upstream check`, comparing `upstreams.lock.yaml` against `kernel.org/releases.json` (filtering to `longterm` by default under `tracking_policy`) and direct upstream remote heads.
-2. **Import & Sanitize**: Pulls AN7581-relevant files from `dts/` and `patches-6.18/` (filtering unrelated SoCs and OpenWrt glue such as `fitblk` / `mtk_bmt`) and stamps `X-Upstream-Commit:` and `X-Upstream-Source:` headers.
+1. **Check**: Scheduled weekly via `.github/workflows/upstream-sync.yml` or invoked locally with `python3 -m dros_build upstream check`, comparing `upstreams.lock.yaml` against `kernel.org/releases.json` (filtering to `longterm` by default under `tracking_policy`) and direct upstream remote heads (`openwrt/openwrt`, `openwrt/mt76`, `pbs05/uboot-an758x`).
+2. **Direct Sync Preserving Internalized Files (`upstream sync-openwrt`)**: Running `PYTHONPATH=tools python3 -m dros_build upstream sync-openwrt --openwrt-dir <path> --verify-tree <tree>`:
+   - Preserves all `31` `.dts`/`.dtsi` files listed in `targets/airoha/an7581/dts/internalized-dts.txt` (never overwritten by `openwrt/openwrt`) while syncing remaining shared DTS files.
+   - Preserves every `.patch` in `00-mainline-backports` and `10-openwrt-bsp` whose header carries `X-Upstream-Source: dros/airoha-pon`, merging them with official `openwrt/openwrt` patches in sorted filename order (preserving interleaved sequences such as `607 -> 608 -> 609`) and tagging official patches with `X-Upstream-Source: openwrt/openwrt` and `X-Upstream-Commit: <sha>`.
 3. **Isolated Rebase & Deduplication**: Applies `00 -> 10 -> 20` in a clean `git worktree` against a new point release:
    - Patches matching `git apply --reverse --check` (already absorbed upstream) are flagged and pruned.
    - Offset-only patches that merge cleanly are re-exported at zero offset.
@@ -96,8 +106,9 @@ targets/airoha/an7581/patches/6.18/
 
 ## 5. Four Automated Verification Gates
 
-1. **Gate 1 — Config & static checks**:
+1. **Gate 1 — C11 ASan/UBSan, config & static checks**:
    ```bash
+   make -C packages/pon-userspace test-asan
    PYTHONPATH=tools python3 -m dros_build validate
    ruff check tools
    PYTHONPATH=tools pytest -v tools/tests
@@ -106,13 +117,12 @@ targets/airoha/an7581/patches/6.18/
      packages/initramfs-overlay-ubi/scripts/dros-ubi \
      packages/initramfs-overlay-ubi/scripts/local-bottom/overlay-ubi \
      packages/initramfs-overlay-ubi/sbin/apt-restore-packages \
-     packages/airoha-pon-userspace/libexec/pon-line-init \
      packages/fit-ubi-upgrade/sbin/fit-sysupgrade \
      features/wifi-mt7916-wed/rootfs/usr/libexec/nft-flowtable-wlan-hook \
      tools/hw-probe/extract-voip-hw.sh \
      docker/entrypoint.sh \
      tools/docker-build.sh
    ```
-2. **Gate 2 — Kernel & driver compilation**: Cross-compiles `linux-image-*.deb` (`arm64`), validates DTBs, and builds out-of-tree `openwrt-pon-drivers` and `openwrt/mt76` modules.
-3. **Gate 3 — Package integrity & dual memory gates**: Verifies empty `dpkg --audit` inside `mmdebstrap` and enforces **`.itb <= 58 MiB`** and **raw `Image <= 36 MiB`** via `verify_image_gates()`.
-4. **Gate 4 — Automated QEMU `nandsim` acceptance**: Runs `python3 -m dros_build verify qemu --image <itb> --kernel <Image> --json` (`qemu-system-aarch64` + 256 MiB Parallel NAND simulation, `dros.nandsim_uboot_full_data=1`), validating `PID 1 = systemd`, first-boot `rootfs_data` auto-resize (`avail_eraseblocks >= 500`), `systemd-networkd`/`ssh`/`nftables` + `nft -c`, `airoha-pond`/`ponctl`, `apt` `-1` pinning, live atomic `fit-sysupgrade`, double `--rollback` (`v2 -> v1 -> v2`), and `reconcile_upper_version`.
+2. **Gate 2 — Pure-C zero-Rust kernel, driver, firmware & userspace builds**: Cross-compiles `linux-image-*.deb` (`arm64`), DTBs, internalized `packages/airoha-pon-modules/`, SHA-256-verified `packages/airoha-npu-firmware/blobs/` hardened firmware, `openwrt/mt76`, and pure-C11 `pon-userspace` (no `cargo` or `g++`).
+3. **Gate 3 — Package integrity & dual memory gates**: Verifies empty `dpkg --audit`, zero Python, and zero `/etc/airoha-pon` inside `mmdebstrap`, and enforces **`.itb <= 58 MiB`** and **raw `Image <= 36 MiB`** via `verify_image_gates()`.
+4. **Gate 4 — Automated QEMU `nandsim` acceptance**: Runs `python3 -m dros_build verify qemu --image <itb> --kernel <Image> --json` (`qemu-system-aarch64` + 256 MiB Parallel NAND simulation, `dros.nandsim_uboot_full_data=1`), validating `PID 1 = systemd`, first-boot `rootfs_data` auto-resize (`avail_eraseblocks >= 500`), `systemd-networkd`/`ssh`/`nftables` + `nft -c`, `pond@line0.service` enabled, `pond`/`ponctl`/`pondctl` `--help` and exit code **`78`** via `PON_DEV_WAIT_TIMEOUT=1 pond ...` without PON hardware, `apt` `-1` pinning, live atomic `fit-sysupgrade`, double `--rollback` (`v2 -> v1 -> v2`), and `reconcile_upper_version`.

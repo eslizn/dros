@@ -1,11 +1,11 @@
 apiVersion: dros.io/v1alpha1
 kind: Feature
 id: pon-airoha-xpon
-description: "Airoha AN7581 xPON MAC driver and Rust OMCI/OAM daemon using /etc/airoha-pon/pon.conf."
+description: "Airoha AN7581 xPON MAC and optical frontend kernel modules plus GDM2 pon0 link rule."
+requires:
+  - pon-core
 packages:
   - airoha-pon-modules
-  - airoha-pon-userspace
-enable_services:
-  - airoha-pond@line0.service
+enable_services: []
 rootfs_dir: rootfs
 kconfig: []

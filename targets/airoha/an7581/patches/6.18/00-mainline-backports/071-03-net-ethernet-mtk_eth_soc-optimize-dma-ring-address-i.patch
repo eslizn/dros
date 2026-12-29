@@ -2,9 +2,8 @@ From: Felix Fietkau <nbd@nbd.name>
 Date: Tue, 15 Oct 2024 12:52:56 +0200
 Subject: [PATCH] net: ethernet: mtk_eth_soc: optimize dma ring address/index
  calculation
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
-X-Upstream-Path: target/linux/generic/pending-6.18/732-03-net-ethernet-mtk_eth_soc-optimize-dma-ring-address-i.patch
+X-Upstream-Source: dros/airoha-pon
+X-Origin-Note: Rebased against Linux 6.18.71 from openwrt/openwrt target/linux/generic/pending-6.18/732-03-net-ethernet-mtk_eth_soc-optimize-dma-ring-address-i.patch
 
 Since DMA descriptor sizes are all power of 2, we can avoid costly integer
 division in favor or simple shifts.

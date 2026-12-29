@@ -1,4 +1,4 @@
-"""Upstream fetching, lock inspection, ponwrt sync, and 3-layer Zero-Fuzz patch verification."""
+"""Upstream fetching, lock inspection, openwrt sync, and Zero-Fuzz patch verification."""
 
 from __future__ import annotations
 
@@ -17,8 +17,10 @@ import yaml
 
 from dros_build.loader import VALID_KERNEL_CHANNELS, load_upstreams, stream_patch_dir
 
-PATCH_LAYERS = ("00-mainline-backports", "10-upstream-ponwrt", "20-custom")
+PATCH_LAYERS = ("00-mainline-backports", "10-openwrt-bsp", "20-custom")
 UPSTREAM_COMMIT_RE = re.compile(r"^X-Upstream-Commit:\s*([0-9a-fA-F]{7,40})\s*$", re.MULTILINE)
+UPSTREAM_SOURCE_RE = re.compile(r"^X-Upstream-Source:\s*(\S+)\s*$", re.MULTILINE)
+INTERNALIZED_PATCH_SOURCE = "dros/airoha-pon"
 DIFF_HDR_RE = re.compile(r"^(?:diff --git |Index: |--- (?:a/|/dev/null))", re.MULTILINE)
 FILE_HDR_RE = re.compile(r"^(?:---|\+\+\+) (?:a/|b/)?([^\t\r\n]+)", re.MULTILINE)
 VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-rc(\d+))?$")
@@ -43,13 +45,9 @@ LINUX_FIRMWARE_FILES = (
 )
 
 # Exact git repositories cloned into build/sources/<name>.
-FETCH_GIT_UPSTREAMS = (
-    "openwrt-pon-drivers",
-    "openwrt-pon-userspace",
-    "airoha-mt76",
-)
+FETCH_GIT_UPSTREAMS = ("airoha-mt76",)
 
-# Layer 00: exact generic prerequisite patches from pbs05/ponwrt target/linux/generic.
+# Layer 00: exact generic prerequisite patches from openwrt/openwrt target/linux/generic.
 # Strictly excludes 510-block-add-uImage.FIT-subimage-block-driver.patch (fitblk),
 # 490..494 UBI auto-mount hacks, 400 mtdsplit, 497 mtdconcat, 430 mtk_bmt, and
 # 600 fraglist-GRO hack.
@@ -380,11 +378,11 @@ LAYER_00_GENERIC_PATCHES: tuple[tuple[str, str], ...] = (
     ),
 )
 
-# Excluded from ponwrt target/linux/airoha/patches-6.18:
-# - 743, 762: Realtek RTL8261/RTL8221B PHY patches (require 31 unrelated Realtek generic patches).
+# Excluded from openwrt/openwrt target/linux/airoha/patches-6.18:
+# - 743, 762: Realtek RTL8261/RTL8221B PHY patches (require unrelated Realtek generic patches).
 # - 900, 901: OpenWrt-only mtk_bmt hack (hack-6.18/430-mtk-bmt-support.patch); FiberHome has no BMT.
 # - 980: Reverts OpenWrt's hack-6.18/600-net-enable-fraglist-GRO-by-default.patch (not applied).
-SKIP_PONWRT_AIROHA_PATCHES: frozenset[str] = frozenset(
+SKIP_OPENWRT_AIROHA_PATCHES: frozenset[str] = frozenset(
     {
         "743-net-phy-realtek-add-RTL8261-USXGMII-inband-control.patch",
         "762-net-phy-realtek-rtl8221b-led-init.patch",
@@ -521,30 +519,10 @@ def fetch_upstreams(
                 _download_file(f"{LINUX_FIRMWARE_BASE_URL}/{rel}", fw_dir / rel)
             fetched["linux-firmware"] = fw_dir
 
-        ponwrt_info = upstreams.get("ponwrt")
-        if (
-            isinstance(ponwrt_info, dict)
-            and ponwrt_info.get("enabled", True)
-            and isinstance(ponwrt_info.get("firmware_files"), dict)
-            and ponwrt_info["firmware_files"]
-        ):
-            raw_base = str(
-                ponwrt_info.get("raw_base_url") or "https://raw.githubusercontent.com/pbs05/ponwrt"
-            ).rstrip("/")
-            ponwrt_commit = str(ponwrt_info["commit"])
-            ponwrt_fw_dir = sources_dir / "ponwrt-firmware"
-            for rel, sha256 in ponwrt_info["firmware_files"].items():
-                _download_file(
-                    f"{raw_base}/{ponwrt_commit}/{rel}",
-                    ponwrt_fw_dir / Path(str(rel)).name,
-                    str(sha256) if sha256 else None,
-                )
-            fetched["ponwrt-firmware"] = ponwrt_fw_dir
-
     return fetched
 
 
-def _extract_header(raw_patch: str, commit: str, upstream_path: str) -> str:
+def _split_patch_header(raw_patch: str) -> list[str]:
     hdr_lines: list[str] = []
     for line in raw_patch.splitlines():
         if line.startswith(("diff --git ", "Index: ", "--- a/", "--- /dev/null")):
@@ -552,16 +530,26 @@ def _extract_header(raw_patch: str, commit: str, upstream_path: str) -> str:
         if line.strip() == "---":
             break
         hdr_lines.append(line)
+    return hdr_lines
+
+
+def _extract_header(
+    raw_patch: str,
+    commit: str,
+    upstream_path: str,
+    *,
+    source: str = "openwrt/openwrt",
+) -> str:
     hdr_lines = [
         ln
-        for ln in hdr_lines
+        for ln in _split_patch_header(raw_patch)
         if not ln.startswith(("X-Upstream-Source:", "X-Upstream-Commit:", "X-Upstream-Path:"))
     ]
-    prov = [
-        "X-Upstream-Source: pbs05/ponwrt",
-        f"X-Upstream-Commit: {commit}",
-        f"X-Upstream-Path: {upstream_path}",
-    ]
+    prov = [f"X-Upstream-Source: {source}"]
+    if commit:
+        prov.append(f"X-Upstream-Commit: {commit}")
+    if upstream_path:
+        prov.append(f"X-Upstream-Path: {upstream_path}")
     if not hdr_lines:
         return "\n".join(prov) + "\n\n---\n"
     insert_at = len(hdr_lines)
@@ -635,9 +623,11 @@ def _apply_and_refresh(
     dst_path: Path,
     commit: str,
     upstream_rel: str,
+    *,
+    source: str = "openwrt/openwrt",
 ) -> str:
     raw = src_path.read_text(encoding="utf-8", errors="replace")
-    header = _extract_header(raw, commit, upstream_rel)
+    header = _extract_header(raw, commit, upstream_rel, source=source)
     paths = _touched_paths(raw)
     snapshots = {
         rel: (tree / rel).read_bytes() if (tree / rel).is_file() else None for rel in paths
@@ -721,34 +711,89 @@ def _apply_and_refresh(
     return mode
 
 
-def sync_ponwrt_patches_and_dts(
+def _read_internalized_dts(dts_dir: Path) -> set[str]:
+    manifest = dts_dir / "internalized-dts.txt"
+    if not manifest.is_file():
+        return set()
+    entries: set[str] = set()
+    for raw_line in manifest.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        entries.add(line)
+    return entries
+
+
+def parse_upstream_source(patch_path: Path) -> str | None:
+    text = patch_path.read_text(encoding="utf-8", errors="replace")
+    header = "\n".join(_split_patch_header(text))
+    match = UPSTREAM_SOURCE_RE.search(header)
+    return match.group(1) if match else None
+
+
+def _is_internalized_patch(patch_path: Path) -> bool:
+    return parse_upstream_source(patch_path) == INTERNALIZED_PATCH_SOURCE
+
+
+def _apply_internalized_patch(tree: Path, src_path: Path, dst_path: Path) -> str:
+    raw = src_path.read_text(encoding="utf-8", errors="replace")
+    pcheck = _run(
+        ["patch", "-d", str(tree), "-p1", "--dry-run", "--fuzz=0", "--batch", "--forward"],
+        check=False,
+        input_text=raw,
+    )
+    gcheck = _run(
+        ["git", "-C", str(tree), "apply", "--check", "--whitespace=nowarn", str(src_path)],
+        check=False,
+    )
+    combined = f"{pcheck.stdout}\n{pcheck.stderr}"
+    if (
+        gcheck.returncode == 0
+        and pcheck.returncode == 0
+        and "offset" not in combined
+        and "fuzz" not in combined
+    ):
+        _run(["git", "-C", str(tree), "apply", "--whitespace=nowarn", str(src_path)])
+        shutil.copy2(src_path, dst_path)
+        return "preserved_exact"
+    return _apply_and_refresh(
+        tree, src_path, dst_path, "", "", source=INTERNALIZED_PATCH_SOURCE
+    )
+
+
+def sync_openwrt_patches_and_dts(
     repo_root: Path,
     *,
-    ponwrt_dir: Path | None = None,
+    openwrt_dir: Path | None = None,
     kernel_stream: str = "6.18",
     verify_tree: Path | None = None,
 ) -> dict[str, Any]:
-    """Sync AN7581 DTS files and build the 3-layer Zero-Fuzz patch queue from pbs05/ponwrt."""
+    """Sync non-internalized AN7581 DTS and merge official openwrt/openwrt patches.
+
+    Preserves every DTS listed in ``targets/airoha/an7581/dts/internalized-dts.txt``
+    and every ``.patch`` carrying ``X-Upstream-Source: dros/airoha-pon`` in layers
+    ``00-mainline-backports`` and ``10-openwrt-bsp``.
+    """
     lock = load_upstreams(repo_root)
-    ponwrt_info = lock["upstreams"]["ponwrt"]
-    ponwrt_commit = str(ponwrt_info["commit"])
-    src_root = ponwrt_dir if ponwrt_dir is not None else (repo_root / "build/sources/ponwrt")
-    if ponwrt_dir is None:
-        _clone_pinned_git("ponwrt", str(ponwrt_info["url"]), ponwrt_commit, src_root)
+    openwrt_info = lock["upstreams"]["openwrt"]
+    openwrt_commit = str(openwrt_info["commit"])
+    src_root = openwrt_dir if openwrt_dir is not None else (repo_root / "build/sources/openwrt")
+    if openwrt_dir is None:
+        _clone_pinned_git("openwrt", str(openwrt_info["url"]), openwrt_commit, src_root)
     target = repo_root / "targets/airoha/an7581"
     patches = stream_patch_dir(repo_root, "airoha/an7581", kernel_stream)
     if not (src_root / "target/linux/airoha/dts").is_dir():
-        raise FileNotFoundError("Missing ponwrt DTS directory")
+        raise FileNotFoundError("Missing openwrt/openwrt DTS directory")
     with tempfile.TemporaryDirectory(dir=target) as tmp:
         stage = Path(tmp)
         shutil.copytree(target / "dts", stage / "dts")
         if patches.exists():
             shutil.copytree(patches, stage / "queue")
-        result = _stage_ponwrt(
-            src_root, ponwrt_commit, kernel_stream, verify_tree, stage / "dts", stage / "queue"
+        result = _stage_openwrt(
+            src_root, openwrt_commit, kernel_stream, verify_tree, stage / "dts", stage / "queue"
         )
-        if not result["dts_count"]:
-            raise ValueError("Empty ponwrt DTS set")
+        if not result["dts_count"] and not result["preserved_dts_files"]:
+            raise ValueError("Empty openwrt/openwrt DTS set")
         updates = [(stage / "dts", target / "dts")]
         if verify_tree is not None:
             verify_patch_queue_clean(verify_tree, stage / "queue")
@@ -771,41 +816,70 @@ def sync_ponwrt_patches_and_dts(
         return result
 
 
-def _stage_ponwrt(
-    src_root: Path, ponwrt_commit: str, kernel_stream: str, verify_tree: Path | None,
-    dts_dst: Path, patch_out: Path,
+def _stage_openwrt(
+    src_root: Path,
+    openwrt_commit: str,
+    kernel_stream: str,
+    verify_tree: Path | None,
+    dts_dst: Path,
+    patch_out: Path,
 ) -> dict[str, Any]:
     dts_src = src_root / "target/linux/airoha/dts"
     dts_dst.mkdir(parents=True, exist_ok=True)
+    internalized_dts = _read_internalized_dts(dts_dst)
 
     synced_dts: list[str] = []
+    preserved_dts_set: set[str] = set()
     for pattern in ("an7581*.dts", "an7581*.dtsi", "an758x*.dtsi"):
         for src in sorted(dts_src.glob(pattern)):
+            if src.name in internalized_dts:
+                preserved_dts_set.add(src.name)
+                continue
             shutil.copy2(src, dts_dst / src.name)
             synced_dts.append(src.name)
+    for name in sorted(internalized_dts):
+        if (dts_dst / name).is_file():
+            preserved_dts_set.add(name)
+    preserved_dts = sorted(preserved_dts_set)
 
     gen_dir = src_root / "target/linux/generic"
     airoha_dir = src_root / f"target/linux/airoha/patches-{kernel_stream}"
 
     if verify_tree is None:
         return {
-            "ponwrt_commit": ponwrt_commit,
+            "openwrt_commit": openwrt_commit,
             "dts_count": len(synced_dts),
             "dts_files": synced_dts,
+            "preserved_dts_files": preserved_dts,
             "patches_synced": False,
         }
 
     if not any(airoha_dir.glob("*.patch")):
-        raise ValueError("Missing ponwrt patch set")
-    for layer in PATCH_LAYERS[:2]:
-        ldir = patch_out / layer
-        ldir.mkdir(parents=True, exist_ok=True)
-        for existing in ldir.glob("*.patch"):
-            existing.unlink()
+        raise ValueError("Missing openwrt/openwrt patch set")
 
     stats: dict[str, int] = {}
+    preserved_patches: dict[str, list[str]] = {}
     with tempfile.TemporaryDirectory() as td:
-        wt_path = Path(td) / "wt"
+        td_path = Path(td)
+        wt_path = td_path / "wt"
+        preserved_store = td_path / "preserved"
+        preserved_map: dict[str, dict[str, Path]] = {}
+
+        for layer in PATCH_LAYERS[:2]:
+            ldir = patch_out / layer
+            ldir.mkdir(parents=True, exist_ok=True)
+            layer_keep: dict[str, Path] = {}
+            keep_dir = preserved_store / layer
+            keep_dir.mkdir(parents=True, exist_ok=True)
+            for existing in sorted(ldir.glob("*.patch")):
+                if _is_internalized_patch(existing):
+                    saved = keep_dir / existing.name
+                    shutil.copy2(existing, saved)
+                    layer_keep[existing.name] = saved
+                existing.unlink()
+            preserved_map[layer] = layer_keep
+            preserved_patches[layer] = sorted(layer_keep.keys())
+
         base_ref = (
             _run(["git", "-C", str(verify_tree), "rev-list", "--max-parents=0", "HEAD"])
             .stdout.strip()
@@ -813,26 +887,66 @@ def _stage_ponwrt(
         )
         _run(["git", "-C", str(verify_tree), "worktree", "add", "--detach", str(wt_path), base_ref])
         try:
+            # Merge official openwrt/openwrt generic patches with preserved internalized patches.
+            candidates_00: dict[str, tuple[str, Path, str]] = {}
             for out_name, rel in LAYER_00_GENERIC_PATCHES:
-                res = _apply_and_refresh(
-                    wt_path,
+                if out_name in preserved_map["00-mainline-backports"]:
+                    continue
+                candidates_00[out_name] = (
+                    "openwrt",
                     gen_dir / rel,
-                    patch_out / "00-mainline-backports" / out_name,
-                    ponwrt_commit,
                     f"target/linux/generic/{rel}",
                 )
+            for name, saved_path in preserved_map["00-mainline-backports"].items():
+                candidates_00[name] = ("internalized", saved_path, "")
+
+            for out_name in sorted(candidates_00):
+                kind, src_path, upstream_rel = candidates_00[out_name]
+                dst_path = patch_out / "00-mainline-backports" / out_name
+                if kind == "internalized":
+                    res = _apply_internalized_patch(wt_path, src_path, dst_path)
+                else:
+                    res = _apply_and_refresh(
+                        wt_path,
+                        src_path,
+                        dst_path,
+                        openwrt_commit,
+                        upstream_rel,
+                        source="openwrt/openwrt",
+                    )
                 stats[res] = stats.get(res, 0) + 1
 
+            # Merge official openwrt/openwrt airoha patches with preserved internalized patches
+            # in strict sorted filename order so interleaved sequences (e.g. 607 -> 608 -> 609)
+            # apply accurately.
+            candidates_10: dict[str, tuple[str, Path, str]] = {}
             for src in sorted(airoha_dir.glob("*.patch")):
-                if src.name in SKIP_PONWRT_AIROHA_PATCHES:
+                if src.name in SKIP_OPENWRT_AIROHA_PATCHES:
                     continue
-                res = _apply_and_refresh(
-                    wt_path,
+                if src.name in preserved_map["10-openwrt-bsp"]:
+                    continue
+                candidates_10[src.name] = (
+                    "openwrt",
                     src,
-                    patch_out / "10-upstream-ponwrt" / src.name,
-                    ponwrt_commit,
                     f"target/linux/airoha/patches-{kernel_stream}/{src.name}",
                 )
+            for name, saved_path in preserved_map["10-openwrt-bsp"].items():
+                candidates_10[name] = ("internalized", saved_path, "")
+
+            for out_name in sorted(candidates_10):
+                kind, src_path, upstream_rel = candidates_10[out_name]
+                dst_path = patch_out / "10-openwrt-bsp" / out_name
+                if kind == "internalized":
+                    res = _apply_internalized_patch(wt_path, src_path, dst_path)
+                else:
+                    res = _apply_and_refresh(
+                        wt_path,
+                        src_path,
+                        dst_path,
+                        openwrt_commit,
+                        upstream_rel,
+                        source="openwrt/openwrt",
+                    )
                 stats[res] = stats.get(res, 0) + 1
 
             # 20-custom is maintained locally and verified together with the new queue.
@@ -843,9 +957,11 @@ def _stage_ponwrt(
             )
 
     return {
-        "ponwrt_commit": ponwrt_commit,
+        "openwrt_commit": openwrt_commit,
         "dts_count": len(synced_dts),
         "dts_files": synced_dts,
+        "preserved_dts_files": preserved_dts,
+        "preserved_patches": preserved_patches,
         "patches_synced": True,
         "stats": stats,
         "layers": [
@@ -974,7 +1090,10 @@ def scan_patch_queue(target_patch_dir: Path) -> list[PatchLayerStatus]:
             continue
         patches = sorted(p.name for p in layer_dir.glob("*.patch"))
         provenance = sum(
-            1 for name in patches if parse_upstream_commit(layer_dir / name) is not None
+            1
+            for name in patches
+            if parse_upstream_commit(layer_dir / name) is not None
+            or parse_upstream_source(layer_dir / name) == INTERNALIZED_PATCH_SOURCE
         )
         results.append(
             PatchLayerStatus(

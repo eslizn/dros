@@ -3,8 +3,8 @@ From: Zhi-Jun You <hujy652@gmail.com>
 Date: Tue, 8 Dec 2026 21:25:21 +0800
 Subject: [PATCH] net: ethernet: mtk_wed: fix double free with
  mtk_wed_free_rx_buffer
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
+X-Upstream-Source: openwrt/openwrt
+X-Upstream-Commit: 40216cca3332c8b60d73af2645280007caf796a6
 X-Upstream-Path: target/linux/generic/backport-6.18/738-v7.5-net-ethernet-mtk_wed-fix-double-free-with-mtk_wed_fr.patch
 
 mtk_wed_free_rx_buffer and mtk_wed_hwrro_free_buffer leave

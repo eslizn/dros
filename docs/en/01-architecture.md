@@ -10,7 +10,7 @@ DROS (Debian-based Router Operating System) targets ARM64 routers with integrate
 
 1. **Authentic Debian userland (`arm64`)**: Preserves full `glibc`, `systemd` (PID 1), `apt`/`dpkg`, standard `initramfs-tools`, and `openssh-server`.
 2. **Zero proprietary config directories or config wrappers**: Never introduces `/etc/dros/` or OpenWrt-style `/etc/config/` or `/etc/board.json`. Every subsystem reads standard Debian FHS config files directly, with no Netplan-style abstraction layer.
-3. **Zero Python on target & single-purpose tools**: Host/CI orchestration (`tools/`) uses Python 3.12; target images contain only pure POSIX `sh` scripts, `systemd` units, and upstream Rust binaries (`airoha-pond`/`ponctl`), with no monolithic management CLI.
+3. **Zero Python on target & single-purpose tools**: Host/CI orchestration (`tools/`) uses Python 3.12; target images contain only pure POSIX `sh` scripts, `systemd` units, and pure ISO C11 binaries (`pond`/`ponctl`, zero Rust/Cargo), with no monolithic management CLI.
 4. **Mainline-only FIT SquashFS mount**: Uses mainline `CONFIG_MTD_UBI_BLOCK=y` and `loop` offset mapping, completely eliminating the out-of-tree OpenWrt `fitblk.c` kernel patch.
 5. **100% compatible with the `pbs05/uboot-an758x` boot contract**: Produces single-file FIT (`.itb`) images interchangeable with `uboot-an758x` Web Recovery and `ubiupdatevol`, strictly protecting `bl2`, `fip`, `ubootenv*`, and `factory`.
 
@@ -27,10 +27,11 @@ To scale cleanly from `Airoha AN7581` to future platforms such as `AN7583`, `Rea
 |              volatile journald                                                  |
 |   - trixie/ (Debian 13), bookworm/ (Debian 12): mirrors, package maps, quirks   |
 +---------------------------------------------------------------------------------+
-| Layer 3: Feature Capabilities (features/)                                       |
-|   - router-core, pon-airoha-xpon, pon-frontend-paged-bosa, offload-airoha-ppe   |
-|   - phy-maxlinear-gpy211, wifi-mt7916-wed, usb3-storage, voip-fxs-pcm           |
-|   - Each Feature bundles: Kconfig fragment + .deb list + conflicts + /etc files |
+| Layer 3: Feature Capabilities (features/)  [topological requires: expansion]    |
+|   - router-core, pon-core, pon-airoha-xpon, pon-frontend-paged-bosa             |
+|   - offload-airoha-ppe, phy-maxlinear-gpy211, wifi-mt7916-wed, usb3-storage     |
+|   - voip-fxs-pcm                                                                |
+|   - Each Feature bundles: Kconfig + .deb list + requires/conflicts + /etc files |
 +---------------------------------------------------------------------------------+
 | Layer 2: Board Profiles (boards/)                                               |
 |   - Pure YAML with recursive inherits (e.g. hg5585f-common -> ct / cu)          |
@@ -93,12 +94,12 @@ Debian run-init -> /sbin/init (/lib/systemd/systemd, PID 1)
 | Domain | Software | Standard Path | Design Notes |
 | :--- | :--- | :--- | :--- |
 | Fixed interface naming | `systemd-udevd` + DSA | `/etc/systemd/network/1*.link` | `lan2..4` named by DTS `label`; `gdm1` (`offload-airoha-ppe`), `pon0` (`pon-airoha-xpon`), and `lan1` (`phy-maxlinear-gpy211`) matched per feature via `OF_FULLNAME`, `wlan*` via `Type=wlan`, all with `MACAddressPolicy=none` |
-| Bridge / IP / VLAN / LAN DHCPv4 & RA | `systemd-networkd` | `/etc/systemd/network/*.{netdev,network}` | `br-lan` enforces `MACAddressPolicy=none` and enables `DHCPServer=yes` + `IPv6SendRA=yes` advertising the router as DNS |
+| Bridge / IP / VLAN / LAN DHCPv4 & RA | `systemd-networkd` | `/etc/systemd/network/*.{netdev,network}` | `br-lan` enforces `MACAddressPolicy=none` and enables `DHCPServer=yes` + `IPv6SendRA=yes` advertising the router as DNS; `20-pon0.network` lives in `pon-core` |
 | PPPoE dialing | `ppp` (`pppd`) | `/etc/ppp/peers/provider` | Uses standard `pon`/`poff` and `usepeerdns` upstream DNS sync |
-| Firewall & offload | `nftables` | `/etc/nftables.conf`, `/etc/nftables.d/*.nft` | `flowtable` (`flags offload`) drives Airoha NPU PPE/WED; `pon0` is injected conditionally by `10-pon0.nft`, with PPPoE TCP MSS clamping and DHCPv6 client input rules |
+| Firewall & offload | `nftables` | `/etc/nftables.conf`, `/etc/nftables.d/*.nft` | `flowtable` (`flags offload`) drives Airoha NPU PPE/WED; `pon0` is injected conditionally by `pon-core`'s `10-pon0.nft`, with PPPoE TCP MSS clamping and DHCPv6 client input rules |
 | LAN DNS cache & forwarder | `dnsmasq-base` (`dnsmasq.service`) | `/etc/dnsmasq.conf`, `/etc/dnsmasq.d/` | DNS-only on `br-lan`/`lo` port 53 (DHCP disabled); auto-syncs upstream DNS via `networkd-resolvconf` and `pppd`; `systemd-resolved` excluded |
 | Wi-Fi 6 AP (HG5585F) | `hostapd` (`hostapd@wlan0`/`wlan1`) | `/etc/hostapd/wlan{0,1}.conf` (`.example` templates) | Radios stay off by default for security; uses official `openwrt/mt76` (+ local AN7581 NPU/WED patches) with `wed_enable=Y npu_enable=1` |
-| Airoha xPON control agent | `airoha-pond` + `ponctl` | `/etc/airoha-pon/pon.conf` | Conditionally installed & auto-enabled (`airoha-pond@line0` with platform device check) by `pon-airoha-xpon`; 5-line `--config` patch avoids occupying generic `/etc/pon/` |
+| Generic xPON control agent | `pond` + `ponctl` (`pondctl` symlink) | `/etc/pon/pon.conf` (standard INI) | Pure ISO C11 (`pon-userspace`, zero Rust/external deps); `pon-core` enables `pond@line0.service`, decoupled from SoC hardware via `pon_hal_ops_t` |
 | Upgrade whitelist | `initramfs-overlay-ubi` | `/etc/sysupgrade.conf` | Extra paths preserved across firmware upgrades |
 | SSH management | `openssh-server` | `/etc/ssh/sshd_config.d/` | Full SFTP and modern public-key authentication |
 | VoIP (optional) | `baresip-core` | `/etc/baresip/` | Pairs with the `an7581-pcm` ALSA sound card |
@@ -119,13 +120,19 @@ Debian run-init -> /sbin/init (/lib/systemd/systemd, PID 1)
 
 ## 5. Five Runtime Pitfalls & Hardening Measures
 
-### 5.1 Two-Stage PON Startup Sequence & Conditional Enablement
-Upstream `airoha-pond` handles OMCI/OAM frames only; it does not set the kernel optical mode or program the PLOAM serial number. The `pon-airoha-xpon` feature automatically enables `airoha-pond@line0.service` per board (guarded by `ConditionPathExists=/sys/bus/platform/devices/1fb64000.ethernet` so non-PON environments such as QEMU skip cleanly with zero failed units) and runs in two strict stages:
-1. `ExecStartPre=/usr/libexec/pon-line-init %i`: reads the line section from `/etc/airoha-pon/pon.conf`, waits for netdevs, and executes:
-   - `ponctl --device <pon_dev> mode set <mode>`
-   - `ponctl --device <pon_dev> identity set --serial <sn> --registration-id <regid>`
-   - `ip link set <omci0|oam0> up`
-2. `ExecStart=/usr/sbin/airoha-pond --config /etc/airoha-pon/pon.conf --line %i`
+### 5.1 Generic Pure-C11 PON Service (`pond` / `ponctl` / `pon_hal_ops_t`)
+DROS implements a vendor-neutral PON daemon and CLI in pure ISO C11 (`packages/pon-userspace/`, `-std=gnu11 -Wall -Wextra -Werror`, self-contained AES-128-CMAC, linking only `libc` and `libm`), split across `features/pon-core` (protocol/service layer) and `features/pon-airoha-xpon` (`requires: [pon-core]`, kernel modules + `10-pon0-gdm2.link`):
+
+1. **Native Stage-1 init & epoch bounce (no shell pre-start wrapper)**: `pond@line0.service` runs `/usr/sbin/pond --config /etc/pon/pon.conf --line %i` directly (`ConditionPathExists=/etc/pon/pon.conf`, `RuntimeDirectory=pond`, `RestartPreventExitStatus=78`, and **omits `ProtectKernelTunables=yes`** so sysfs writes succeed). On startup:
+   - Waits up to `dev_wait_timeout` (default 15 s; overridden by `PON_DEV_WAIT_TIMEOUT`). If no PON device/HAL appears (such as in QEMU `virt`), exits cleanly with code **`78` (`EX_CONFIG`)** instead of crash-looping.
+   - Calls `hal->set_mode` (when configured), normalizes and calls `hal->set_identity`, and reads back the effective mode to select **OAM** (EPON) vs **OMCI** (GPON/XG-PON/XGS-PON).
+   - If `pon_dev` is `IFF_UP` and either mode is `pending` or pending SN differs from `active_sn`, performs one `DOWN -> UP` **epoch bounce** via `SIOCSIFFLAGS`, brings the control netdev `IFF_UP`, and enters a single-threaded `ppoll()` loop (`AF_PACKET` + `0600` `/run/pond.<line>.sock` Unix IPC + `SIGINT`/`SIGTERM` cleanup + `pon_omci_agent_next_timeout_ms()`).
+2. **Standard INI config & 3-tier identity defaults**: `/etc/pon/pon.conf` uses standard INI sections (`[line.<name>]`, `[omci.<name>]`, `[oam.<name>]`). Protocol cores contain zero hardcoded vendor/SoC strings; identity fields resolve in 3 tiers:
+   - **Tier 1**: Explicit non-empty value in `/etc/pon/pon.conf`.
+   - **Tier 2**: Hardware-derived (`vendor_id` extracted from 4 ASCII `[A-Z0-9]` bytes of `active_serial`; `equipment_id`/`hw_version`/`model` from DT `model`; `sw_version`/`fw_version` from `/etc/os-release`; `oam.chipset_id` from the HAL).
+   - **Tier 3**: Generic `"DROS"` fallback.
+3. **Unified CLI (`ponctl` & `pondctl` symlink)**: `/usr/sbin/ponctl` provides `show` (DOM + hardware registration + daemon protocol status), `status [--json]`, `mode [get|set]`, `identity [show|set]`, and `protocol <status|datapath|events>`, with `/usr/bin/pondctl -> ../sbin/ponctl` multicall compatibility.
+4. **HAL abstraction (`pon_hal_ops_t`)**: Hardware-specific behavior is isolated behind `struct pon_hal_ops` in `packages/pon-userspace/src/include/pon/hal.h` (`open`, `close`, `read_hw_identity`, `get_mode`, `set_mode`, `set_identity`, `read_datapath`, `apply_datapath`, `clear_datapath`, `install_omci_msk`, `set_service_ready`, `format_status`), with `hal_linux_xpon.c` (Generic Netlink `xpon` v1 + sysfs) and `hal_mock.c` (deterministic host tests).
 
 ### 5.2 Protecting Native `br-lan` MAC (Preventing PPE Offload Failure)
 On `HG5382A`, `gdm1`, `gdm4` (`lan1`), and `gdm2` (`pon0`) share the base MAC from `factory` NVMEM. `systemd-networkd` defaults to `MACAddressPolicy=persistent` (synthesizing a hash MAC from `machine-id`), which breaks Airoha PPE L2/L3 flowtable matching. `20-br-lan.netdev` enforces:

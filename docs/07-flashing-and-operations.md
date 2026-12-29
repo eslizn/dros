@@ -46,19 +46,22 @@
   - 未注入公钥时，使用隔离网线直连，执行 `ssh -tt root@192.168.1.1`，初始密码为空，首次登录强制改密，改完后重新连接。仅允许 `192.168.1.0/24` 客户端向 `192.168.1.1` 空密码首登。**同一 LAN 上其他人也可能抢先接管设备。** 从旧版升级会停用 admin，采用新镜像 root 凭据，SSH 主机密钥在设备首次启动时生成。
 - 请保持 `20-br-lan.netdev` 中的 `MACAddressPolicy=none`，避免 `systemd-networkd` 伪造随机网桥 MAC 导致 Airoha NPU PPE 硬件卸载失效。
 
-### 3.2 配置 xPON 光口注册（`/etc/airoha-pon/pon.conf`）
-1. 编辑 `/etc/airoha-pon/pon.conf`，按当地运营商填写模式（`xgpon`、`xgspon`、`epon-10g-1g` 或 `epon-10g-10g`）、`serial_number`、`registration_id`、`loid` / `loid_password` 等参数。
-2. 光猫机型（启用 `pon-airoha-xpon`）默认已开机启用 `airoha-pond@line0.service`；修改配置后重启生效：
+### 3.2 配置 xPON 光口注册（`/etc/pon/pon.conf`）
+1. 编辑标准 INI 文件 `/etc/pon/pon.conf`，按当地运营商填写 `[line.line0]` 中的 `mode`（`xgpon`、`xgspon`、`epon-10g-1g` 或 `epon-10g-10g`）、`serial_number`、`registration_id`，以及 `[omci.line0]` / `[oam.line0]` 中的 `loid`、`loid_password` 等参数（留空字段自动按硬件与 `/etc/os-release` 推导，最终兜底 `"DROS"`）。
+2. 光猫机型（启用 `pon-core` + `pon-airoha-xpon`）默认已开机启用 `pond@line0.service`；修改配置后重启生效：
    ```sh
-   systemctl restart airoha-pond@line0
-   journalctl -u airoha-pond@line0 -f
+   systemctl restart pond@line0
+   journalctl -u pond@line0 -f
    ```
-   > 单元会自动按两阶段顺序执行：先运行 `/usr/libexec/pon-line-init line0`（调用 `ponctl` 配置线路模式/身份并拉起 `omci0`/`oam0`），再启动 `airoha-pond --config /etc/airoha-pon/pon.conf --line line0`。
-3. 查看光功率与注册状态：
+   > `pond` 内置原生 Stage-1 初始化与条件 Epoch Bounce（无 shell 预启动脚本）：直接执行 `/usr/sbin/pond --config /etc/pon/pon.conf --line line0`，自动设置模式/身份、按有效模式选择 OMCI 或 OAM 并拉起控制网口；在无 PON 硬件环境（如 QEMU `virt`）中会干净返回退出码 `78`（`EX_CONFIG`）而不触发无限重启。
+3. 查看光功率 DOM、注册与协议状态：
    ```sh
+   ponctl show
    ponctl --device pon0 status
-   ponctl --device pon0 data-path
+   ponctl protocol status --line line0
+   ponctl protocol datapath --line line0
    ```
+   > 亦可通过兼容软链 `pondctl status --line line0` / `pondctl datapath --line line0` / `pondctl events --line line0 --after 0` 查询守护进程 IPC 状态。
 
 ### 3.3 上网 VLAN、PPPoE、Wi-Fi 6 AP 与硬件卸载
 - **VLAN 子接口**（如常见宽带 VLAN 41）：在 `/etc/systemd/network/` 下新增 `30-pon0.41.netdev` 与 `31-pon0.41.network`（绑定 `pon0`），执行 `networkctl reload`。

@@ -2,9 +2,8 @@ From deaf67561f6da66deb8dac96d35468d2b57c7d96 Mon Sep 17 00:00:00 2001
 From: Christian Marangi <ansuelsmth@gmail.com>
 Date: Thu, 13 Aug 2026 10:35:14 +0200
 Subject: [PATCH 09/12] net: phylink: add .pcs_link_down PCS OP
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
-X-Upstream-Path: target/linux/generic/pending-6.18/737-07-net-phylink-add-.pcs_link_down-PCS-OP.patch
+X-Upstream-Source: dros/airoha-pon
+X-Origin-Note: Modified for AN7581/PON queue relative to openwrt/openwrt target/linux/generic/pending-6.18/737-07-net-phylink-add-.pcs_link_down-PCS-OP.patch
 
 Permit for PCS driver to define specific operation to tear down the link
 between the MAC and the PCS.

@@ -318,6 +318,57 @@ def _assert_marker_contains(output: str, marker: str, expected: str) -> None:
         raise RuntimeError(f"QEMU check {marker} missing expected '{expected}'. Output:\n{output}")
 
 
+def _extract_kv(output: str, key: str) -> str | None:
+    prefix = f"{key}="
+    for raw in output.splitlines():
+        line = raw.strip()
+        if line.startswith(prefix):
+            return line[len(prefix) :].strip()
+    return None
+
+
+def _evaluate_failed_units(output: str) -> tuple[list[str], str]:
+    """Validate systemd failed units, allowing only pond@line0.service EX_CONFIG (78) in QEMU."""
+    count_str = _extract_kv(output, "FAILED_UNITS")
+    list_str = _extract_kv(output, "FAILED_LIST")
+    if count_str is None or not count_str.isdigit() or list_str is None:
+        raise RuntimeError(f"QEMU check SVCS missing FAILED_UNITS/FAILED_LIST. Output:\n{output}")
+
+    failed_count = int(count_str)
+    failed_units = list_str.split()
+    if failed_count != len(failed_units):
+        raise RuntimeError(
+            f"QEMU check SVCS mismatch FAILED_UNITS={failed_count} vs "
+            f"FAILED_LIST={failed_units}. Output:\n{output}"
+        )
+
+    if failed_count == 0:
+        has_pon = _extract_kv(output, "HAS_PON_BIN") == "1"
+        active = _extract_kv(output, "POND_SVC_ACTIVE") or "absent"
+        return [], (active if has_pon else "absent")
+
+    has_pon = _extract_kv(output, "HAS_PON_BIN") == "1"
+    svc_active = _extract_kv(output, "POND_SVC_ACTIVE")
+    svc_status = _extract_kv(output, "POND_SVC_STATUS")
+    svc_result = _extract_kv(output, "POND_SVC_RESULT")
+    svc_nrestarts = _extract_kv(output, "POND_SVC_NRESTARTS")
+    if (
+        has_pon
+        and failed_count == 1
+        and failed_units == ["pond@line0.service"]
+        and svc_status == "78"
+        and svc_result == "exit-code"
+        and svc_nrestarts == "0"
+    ):
+        return failed_units, f"{svc_active or 'failed'}:ex_config_78_no_restart"
+
+    raise RuntimeError(
+        f"QEMU check SVCS unexpected failed units={failed_units} "
+        f"(HAS_PON_BIN={has_pon}, active={svc_active}, status={svc_status}, "
+        f"result={svc_result}, nrestarts={svc_nrestarts}). Output:\n{output}"
+    )
+
+
 def run_qemu_acceptance(
     image_itb: Path,
     *,
@@ -428,7 +479,19 @@ def run_qemu_acceptance(
                 out = con.run_cmd(
                     "for s in systemd-networkd ssh nftables dnsmasq; do "
                     "echo SVC_${s}=$(systemctl is-active $s); done; "
-                    "echo FAILED_UNITS=$(systemctl --failed --no-legend | wc -l); "
+                    "echo FAILED_UNITS=$(systemctl --failed --no-legend --plain | wc -l); "
+                    "echo FAILED_LIST=$(systemctl --failed --no-legend --plain "
+                    "| awk '{print $1}' | tr '\\n' ' '); "
+                    "if [ -x /usr/sbin/pond ]; then "
+                    "echo HAS_PON_BIN=1; "
+                    "echo POND_SVC_ACTIVE=$(systemctl is-active pond@line0.service || true); "
+                    "echo POND_SVC_STATUS=$(systemctl show -p ExecMainStatus --value "
+                    "pond@line0.service); "
+                    "echo POND_SVC_RESULT=$(systemctl show -p Result --value "
+                    "pond@line0.service); "
+                    "echo POND_SVC_NRESTARTS=$(systemctl show -p NRestarts --value "
+                    "pond@line0.service); "
+                    "else echo HAS_PON_BIN=0; fi; "
                     "grep -qi ':0035 ' /proc/net/udp /proc/net/udp6 2>/dev/null "
                     "&& echo DNS_PORT53=listening || echo DNS_PORT53=missing; "
                     "echo IPV4_FWD=$(cat /proc/sys/net/ipv4/ip_forward); "
@@ -444,12 +507,14 @@ def run_qemu_acceptance(
                 _assert_marker_contains(out, "SVCS", "SVC_ssh=active")
                 _assert_marker_contains(out, "SVCS", "SVC_nftables=active")
                 _assert_marker_contains(out, "SVCS", "SVC_dnsmasq=active")
-                _assert_marker_contains(out, "SVCS", "FAILED_UNITS=0")
+                failed_units, pond_boot_state = _evaluate_failed_units(out)
                 _assert_marker_contains(out, "SVCS", "DNS_PORT53=listening")
                 _assert_marker_contains(out, "SVCS", "IPV4_FWD=1")
                 _assert_marker_contains(out, "SVCS", "IPV6_FWD=1")
                 _assert_marker_contains(out, "SVCS", "NFT_DRYRUN_PASS")
                 results["checks"]["services"] = "ok"
+                results["checks"]["failed_units"] = failed_units
+                results["checks"]["pond_boot_unit"] = pond_boot_state
                 # DNS A localhost query over loopback, independent of WAN availability.
                 con.run_cmd(
                     r"""timeout 5 bash -ec 'exec 3<>/dev/udp/127.0.0.1/53; """
@@ -462,13 +527,15 @@ def run_qemu_acceptance(
                 results["checks"]["dns"] = "ok"
 
                 out = con.run_cmd(
-                    "if [ -x /usr/sbin/airoha-pond ]; then "
+                    "if [ -x /usr/sbin/pond ]; then "
                     "echo HAS_PON=1; "
-                    "echo PON_SVC_ENABLED=$(systemctl is-enabled airoha-pond@line0.service); "
-                    "/usr/sbin/airoha-pond --help >/dev/null && echo POND_OK; "
+                    "echo PON_SVC_ENABLED=$(systemctl is-enabled pond@line0.service); "
+                    "/usr/sbin/pond --help >/dev/null && echo POND_OK; "
                     "/usr/sbin/ponctl --help >/dev/null && echo PONCTL_OK; "
-                    "timeout 2 /usr/sbin/airoha-pond --config /etc/airoha-pon/pon.conf "
-                    "--line line0 || true; "
+                    "/usr/bin/pondctl --help >/dev/null && echo PONDCTL_LINK_OK; "
+                    "rc=0; PON_DEV_WAIT_TIMEOUT=1 /usr/sbin/pond --config /etc/pon/pon.conf "
+                    "--line line0 || rc=$?; "
+                    'echo "POND_EXIT=$rc"; '
                     "else echo HAS_PON=0; fi",
                     "PON",
                 )
@@ -476,7 +543,8 @@ def run_qemu_acceptance(
                     _assert_marker_contains(out, "PON", "PON_SVC_ENABLED=enabled")
                     _assert_marker_contains(out, "PON", "POND_OK")
                     _assert_marker_contains(out, "PON", "PONCTL_OK")
-                    _assert_marker_contains(out, "PON", "PON agent selected OMCI")
+                    _assert_marker_contains(out, "PON", "PONDCTL_LINK_OK")
+                    _assert_marker_contains(out, "PON", "POND_EXIT=78")
                     results["checks"]["pon_tools"] = "ok"
                 else:
                     results["checks"]["pon_tools"] = "skipped"

@@ -31,7 +31,7 @@ upstreams:
     sha256: "d11c81147c62c5e79497a5b21c53e157cc76ffca768b677f52d8433664896536"
     tarball_url: https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.71.tar.xz
     commit: null  # Tracked via tarball version + sha256; tag v6.18.71
-    notes: "Primary production LTS kernel stream aligned with pbs05/ponwrt patches-6.18."
+    notes: "Primary production LTS kernel stream aligned with openwrt/openwrt and internalized dros/airoha-pon patches-6.18."
 
   linux-next-lts:
     role: kernel-base
@@ -51,40 +51,7 @@ upstreams:
     commit: "40216cca3332c8b60d73af2645280007caf796a6"
     committed_at: "2026-12-28T13:51:36Z"
     fetch_on_build: false
-    notes: "Direct upstream source of generic Linux 6.18 backports and base Airoha AN7581 SoC patches/DTS (164 shared patches and 27 shared DTS files)."
-
-  ponwrt:
-    role: bsp-pon-overlay
-    url: https://github.com/pbs05/ponwrt.git
-    upstream_parent: https://github.com/openwrt/openwrt.git
-    branch: master
-    commit: "c2dec6dfb81255ba739eec13f186573318316fb8"
-    committed_at: "2026-12-22T12:32:36Z"
-    fetch_on_build: false
-    raw_base_url: https://raw.githubusercontent.com/pbs05/ponwrt
-    firmware_files:
-      package/firmware/airoha-en7581-mt7916-npu-firmware/files/en7581_MT7916_npu_data.bin: "11013d492120f406586413bad2689305f2713da2f0ebdde21feaf03fc93b0e3a"
-      package/firmware/airoha-en7581-mt7916-npu-firmware/files/en7581_MT7916_npu_rv32.bin: "d74aa2f81214fda24725529a6000bb05c22c2da6f40dfd63f0c20ef067db08af"
-    extract_paths:
-      - target/linux/airoha/dts
-      - target/linux/airoha/patches-6.18
-    notes: "PON/FiberHome overlay on top of openwrt/openwrt (54 PON/NAND/WED patches + 25 xPON ONU DTS files synced on demand via sync-ponwrt; regular builds fetch only the 2 SHA256-verified MT7916 NPU blobs)."
-
-  openwrt-pon-drivers:
-    role: out-of-tree-kmod
-    url: https://github.com/pbs05/openwrt-pon-drivers.git
-    branch: main
-    commit: "bea1486fc63c4ad4c381fb179848b64b1a64e04b"
-    committed_at: "2026-12-19T11:39:27Z"
-    notes: "Out-of-tree kernel modules: airoha-xpon and airoha-pon-frontends (paged-bosa / en7572)."
-
-  openwrt-pon-userspace:
-    role: userspace-rust
-    url: https://github.com/pbs05/openwrt-pon-userspace.git
-    branch: main
-    commit: "c5c145a5dd551d78ae6384627b3257d3809ffdff"
-    committed_at: "2026-12-19T11:39:27Z"
-    notes: "Rust OMCI/OAM daemon (airoha-pond) and CLI (ponctl). Patched with 5-line --config flag for /etc/pon/pon.conf."
+    notes: "Direct upstream source of generic Linux 6.18 backports and base Airoha AN7581 SoC patches/DTS (44 generic + 153 airoha openwrt/openwrt patches, 35 + 60 = 95 dros/airoha-pon patches, 6 identical + 31 internalized DTS files)."
 
   airoha-mt76:
     role: out-of-tree-kmod

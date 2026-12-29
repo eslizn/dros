@@ -2,9 +2,8 @@ From 035efe8d5a0b5247f0d570968503260984ad9d38 Mon Sep 17 00:00:00 2001
 From: Daniel Golle <daniel@makrotopia.org>
 Date: Fri, 25 Apr 2025 18:22:47 +0100
 Subject: [PATCH] net: ethernet: mtk_eth_soc: improve probe deferal
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
-X-Upstream-Path: target/linux/generic/pending-6.18/737-09-net-ethernet-mtk_eth_soc-improve-probe-deferal.patch
+X-Upstream-Source: dros/airoha-pon
+X-Origin-Note: Rebased against Linux 6.18.71 from openwrt/openwrt target/linux/generic/pending-6.18/737-09-net-ethernet-mtk_eth_soc-improve-probe-deferal.patch
 
 In case an NVMEM provider for a MAC address returns -EPROBE_DEFER the
 driver currently bails out only after already generating random addresses

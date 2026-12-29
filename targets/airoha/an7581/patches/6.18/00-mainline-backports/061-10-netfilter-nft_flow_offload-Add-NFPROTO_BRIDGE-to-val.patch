@@ -3,9 +3,7 @@ From: Eric Woudstra <ericwouds@gmail.com>
 Date: Wed, 1 Jul 2026 03:20:09 +0300
 Subject: [PATCH 10/14] netfilter: nft_flow_offload: Add NFPROTO_BRIDGE to
  validate
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
-X-Upstream-Path: target/linux/generic/pending-6.18/675-10-netfilter-nft_flow_offload-Add-NFPROTO_BRIDGE-to-val.patch
+X-Upstream-Source: dros/airoha-pon
 
 Need to add NFPROTO_BRIDGE to nft_flow_offload_validate() to support
 the bridge-fastpath.

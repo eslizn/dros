@@ -12,7 +12,7 @@ dts_dir: dts
 patches_root: patches
 out_of_tree_kmods:
   - name: airoha-pon-modules
-    upstream: openwrt-pon-drivers
+    upstream: internalized
     optional_feature: pon-airoha-xpon
     build_order:
       - airoha-pon-frontends

@@ -10,11 +10,19 @@ import yaml
 
 from dros_build.fit_image import MIB, render_its, verify_image_gates
 from dros_build.loader import (
+    FORBIDDEN_CUSTOM_PATHS,
     build_matrix_plan,
     load_all_boards,
+    resolve_board,
     validate_repo,
 )
-from dros_build.sync import build_upstream_status, parse_upstream_commit
+from dros_build.models import FeatureSpec
+from dros_build.sync import (
+    build_upstream_status,
+    parse_upstream_commit,
+    parse_upstream_source,
+    scan_patch_queue,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -31,6 +39,12 @@ def test_hg5382a_wired_resolution() -> None:
     assert hg5382a.dtb == "an7581-fiberhome-hg5382a.dtb"
     assert "airoha-en7581-npu-firmware" in hg5382a.packages
     assert "phy-maxlinear-gpy211" in hg5382a.capabilities
+    assert "pon-core" in hg5382a.capabilities
+    assert "pon-airoha-xpon" in hg5382a.capabilities
+    assert hg5382a.capabilities.index("pon-core") < hg5382a.capabilities.index("pon-airoha-xpon")
+    assert "pon-userspace" in hg5382a.packages
+    assert "airoha-pon-modules" in hg5382a.packages
+    assert "pond@line0.service" in hg5382a.enable_services
     assert "hostapd" not in hg5382a.packages
     assert "airoha-mt76-modules" not in hg5382a.packages
     assert "airoha-en7581-mt7916-npu-firmware" not in hg5382a.packages
@@ -115,19 +129,91 @@ def test_upstream_status_and_provenance_parser(tmp_path: Path) -> None:
     names = {item["name"] for item in status["upstreams"]}
     expected = {
         "linux-6.18",
-        "ponwrt",
-        "openwrt-pon-drivers",
-        "openwrt-pon-userspace",
+        "openwrt",
         "airoha-mt76",
+        "linux-firmware",
+        "uboot-an758x",
     }
     assert expected <= names
+    for removed in ("ponwrt", "openwrt-pon-drivers", "openwrt-pon-userspace"):
+        assert removed not in names
     assert "targets/airoha/an7581/patches/6.18" in status["patch_queues"]
 
-    patch_file = tmp_path / "001-test.patch"
+    qroot = tmp_path / "patches"
+    bsp = qroot / "10-openwrt-bsp"
+    bsp.mkdir(parents=True)
+    patch_file = bsp / "001-test.patch"
     patch_file.write_text(
         "From: Dev <dev@example.com>\n"
+        "X-Upstream-Source: openwrt/openwrt\n"
         "X-Upstream-Commit: deadbeef12345678\n\n"
         "diff --git a/a b/a\n",
         encoding="utf-8",
     )
+    internal_patch = bsp / "002-internal.patch"
+    internal_patch.write_text(
+        "From: Dev <dev@example.com>\n"
+        "X-Upstream-Source: dros/airoha-pon\n\n"
+        "diff --git a/b b/b\n",
+        encoding="utf-8",
+    )
     assert parse_upstream_commit(patch_file) == "deadbeef12345678"
+    assert parse_upstream_source(patch_file) == "openwrt/openwrt"
+    assert parse_upstream_commit(internal_patch) is None
+    assert parse_upstream_source(internal_patch) == "dros/airoha-pon"
+    layers = {s.layer: s for s in scan_patch_queue(qroot)}
+    assert layers["10-openwrt-bsp"].patch_count == 2
+    assert layers["10-openwrt-bsp"].provenance_count == 2
+
+
+def test_feature_requires_topological_expansion_and_errors(tmp_path: Path) -> None:
+    assert "/etc/airoha-pon/" in FORBIDDEN_CUSTOM_PATHS
+    assert "/etc/pon/" not in FORBIDDEN_CUSTOM_PATHS
+
+    board_yaml = tmp_path / "board.yaml"
+    board_yaml.write_text(
+        """
+id: test_board
+vendor: Test
+model: Model
+target: { family: airoha, subtarget: an7581, arch: arm64 }
+boot:
+  kernel_loadaddr: "0x8c000000"
+  dtb: test.dtb
+  max_fit_size_mib: 58
+  max_uncompressed_kernel_mib: 36
+capabilities:
+  - leaf
+  - base
+""",
+        encoding="utf-8",
+    )
+    feats = {
+        "base": FeatureSpec(id="base", description="base", packages=["pkg-base"]),
+        "mid": FeatureSpec(
+            id="mid", description="mid", packages=["pkg-mid"], requires=["base"]
+        ),
+        "leaf": FeatureSpec(
+            id="leaf", description="leaf", packages=["pkg-leaf"], requires=["mid"]
+        ),
+    }
+    resolved = resolve_board(tmp_path, board_yaml, feats)
+    assert resolved.capabilities == ["base", "mid", "leaf"]
+    assert resolved.packages == ["pkg-base", "pkg-mid", "pkg-leaf"]
+
+    missing_feats = {
+        "base": FeatureSpec(id="base", description="", packages=[]),
+        "leaf": FeatureSpec(
+            id="leaf", description="leaf", packages=[], requires=["nonexistent"]
+        ),
+    }
+    with pytest.raises(ValueError, match="requires unknown feature: nonexistent"):
+        resolve_board(tmp_path, board_yaml, missing_feats)
+
+    cyclic_feats = {
+        "base": FeatureSpec(id="base", description="", packages=[], requires=["leaf"]),
+        "leaf": FeatureSpec(id="leaf", description="", packages=[], requires=["mid"]),
+        "mid": FeatureSpec(id="mid", description="", packages=[], requires=["base"]),
+    }
+    with pytest.raises(ValueError, match="Circular feature requires"):
+        resolve_board(tmp_path, board_yaml, cyclic_feats)

@@ -8,8 +8,8 @@ Cc: "Michael C. Pratt" <mcpratt@pm.me>,
 Subject: [PATCH v2] nvmem: layouts: u-boot-env: handle quotes in MAC post process
 Date: Thu, 08 Oct 2026 03:41:49 +0000
 Message-ID: <20261008034108.15143-1-mcpratt@pm.me>
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
+X-Upstream-Source: openwrt/openwrt
+X-Upstream-Commit: 40216cca3332c8b60d73af2645280007caf796a6
 X-Upstream-Path: target/linux/generic/pending-6.18/805-01-nvmem-u-boot-env-post-process-ignore-quotes.patch
 
 Although it is not common, some board models from some vendors have

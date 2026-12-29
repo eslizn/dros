@@ -3,8 +3,8 @@ From: "Russell King (Oracle)" <rmk+kernel@armlinux.org.uk>
 Date: Wed, 28 Jan 2026 10:51:56 +0000
 Subject: [PATCH] net: phylink: fix NULL pointer deref in
  phylink_major_config()
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
+X-Upstream-Source: openwrt/openwrt
+X-Upstream-Commit: 40216cca3332c8b60d73af2645280007caf796a6
 X-Upstream-Path: target/linux/generic/backport-6.18/702-v7.0-net-phylink-fix-NULL-pointer-deref-in-phylink_major_.patch
 
 When a MAC driver returns a PCS for an interface mode, and then we

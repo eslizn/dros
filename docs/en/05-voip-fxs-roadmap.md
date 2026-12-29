@@ -4,9 +4,9 @@
 
 ## 1. Upstream Status
 
-FiberHome `HG5585F` (and related variants) includes an RJ11 analog phone port (FXS). Upstream Linux 6.18 and `pbs05/ponwrt` support for AN7581 voice is currently at the **"SoC controller ready, board-level SLIC pending"** stage:
+FiberHome `HG5585F` (and related variants) includes an RJ11 analog phone port (FXS). Upstream Linux 6.18 and DROS's internalized patch queue support for AN7581 voice are currently at the **"SoC controller ready, board-level SLIC pending"** stage:
 
-- **Ready (SoC layer)**: `pbs05/ponwrt` `patches-6.18` (`250–252`, by Christian Marangi) already include:
+- **Ready (SoC layer)**: `targets/airoha/an7581/patches/6.18/10-openwrt-bsp/` (`250–252`, by Christian Marangi) already includes:
   - `sound/soc/airoha/an7581-pcm.c` (`pcm@1fbd0000`, supporting 8 kHz / 16 kHz, 2.048 MHz ZSI/PCM clock, up to 32 channels, 8/16-bit linear samples);
   - `an7581-afe` audio front-end platform driver.
 - **Pending reverse-engineering (Board layer)**: Open-source device trees do not yet declare the external **SLIC codec** on `HG5382A` / `HG5585F` (commonly MaxLinear/Lantiq `PEF3201`/`PEF3100x`, Microsemi `Le964x`, or Skyworks `Si3217x`) or its SPI/ZSI chip-select, reset GPIO, IRQ pin, and power rails.
@@ -54,7 +54,7 @@ Instead of a 15–25 MiB Asterisk deployment, the optional `features/voip-fxs-pc
 - **Audio & signaling**:
   - Uses the `alsa` backend (G.711 A-law/μ-law, G.722);
   - ISP IMS/VoIP VLANs (e.g. VLAN 46 / DHCP Option 120) are configured natively via `systemd-networkd`;
-  - Hook state, DTMF, and ringing will be bridged by a minimal Rust/C helper watching SLIC sysfs/input/gpioevent nodes and driving `baresip`'s `ctrl_tcp` or local socket interface.
+  - Hook state, DTMF, and ringing will be bridged by a minimal C helper watching SLIC sysfs/input/gpioevent nodes and driving `baresip`'s `ctrl_tcp` or local socket interface.
 
 ---
 

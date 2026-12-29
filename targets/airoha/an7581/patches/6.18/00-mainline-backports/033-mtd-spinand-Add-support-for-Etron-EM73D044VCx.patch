@@ -2,9 +2,8 @@ From f32085fc0b87049491b07e198d924d738a1a2834 Mon Sep 17 00:00:00 2001
 From: Daniel Danzberger <daniel@dd-wrt.com>
 Date: Wed, 3 Aug 2022 17:31:03 +0200
 Subject: [PATCH] mtd: spinand: Add support for Etron EM73D044VCx
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
-X-Upstream-Path: target/linux/generic/pending-6.18/487-mtd-spinand-Add-support-for-Etron-EM73D044VCx.patch
+X-Upstream-Source: dros/airoha-pon
+X-Origin-Note: Modified for AN7581/PON queue relative to openwrt/openwrt target/linux/generic/pending-6.18/487-mtd-spinand-Add-support-for-Etron-EM73D044VCx.patch
 
 Airoha is a new ARM platform based on Cortex-A53 which has recently been
 merged into linux-next.

@@ -3,8 +3,8 @@ From: Bo-Cun Chen <bc-bocun.chen@mediatek.com>
 Date: Thu, 23 Apr 2026 13:56:30 +0100
 Subject: [PATCH 2/9] net: ethernet: mtk_ppe: set tport_idx on netsys_v3 for
  QoS
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
+X-Upstream-Source: openwrt/openwrt
+X-Upstream-Commit: 40216cca3332c8b60d73af2645280007caf796a6
 X-Upstream-Path: target/linux/generic/pending-6.18/795-02-net-ethernet-mtk_ppe-set-tport_idx-on-netsys_v3-for-.patch
 
 On MT7988 (netsys_v3) the PPE MAC info block carries a transport

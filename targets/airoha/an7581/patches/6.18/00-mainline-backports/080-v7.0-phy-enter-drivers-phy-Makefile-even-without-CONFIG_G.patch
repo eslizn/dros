@@ -3,9 +3,8 @@ From: Vladimir Oltean <vladimir.oltean@nxp.com>
 Date: Fri, 23 Jan 2026 13:06:00 +0200
 Subject: [PATCH] phy: enter drivers/phy/Makefile even without
  CONFIG_GENERIC_PHY
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
-X-Upstream-Path: target/linux/generic/backport-6.18/785-v7.0-11-phy-enter-drivers-phy-Makefile-even-without-CONFIG_G.patch
+X-Upstream-Source: dros/airoha-pon
+X-Origin-Note: Rebased against Linux 6.18.71 from openwrt/openwrt target/linux/generic/backport-6.18/785-v7.0-11-phy-enter-drivers-phy-Makefile-even-without-CONFIG_G.patch
 
 Kconfig option CONFIG_PHY_COMMON_PROPS, which builds
 drivers/phy/phy-common-props.c, was intended to be selectable

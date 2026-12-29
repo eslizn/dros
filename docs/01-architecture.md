@@ -10,7 +10,7 @@ DROS（Debian-based Router Operating System，基于 Debian 的路由器操作�
 
 1. **纯正 Debian 用户态（`arm64`）**：保留完整的 `glibc`、`systemd` (PID 1)、`apt`/`dpkg`、标准 `initramfs-tools` 与 `openssh-server`。
 2. **零私有配置目录、零二次配置劫持**：严禁引入 `/etc/dros/` 或 OpenWrt 风格的 `/etc/config/`、`/etc/board.json`。所有子系统直接读取标准 Debian FHS 配置文件，不做类 Netplan 的二次覆盖层。
-3. **目标机零 Python、单一职责工具**：宿主机/CI 流水线（`tools/`）使用 Python 3.12 编排构建与补丁追踪；路由器固件内不安装 Python，仅包含标准 POSIX `sh` 脚本、`systemd` 单元与 Rust 二进制（`airoha-pond`/`ponctl`），不设计大而全的私有管家 CLI。
+3. **目标机零 Python、单一职责工具**：宿主机/CI 流水线（`tools/`）使用 Python 3.12 编排构建与补丁追踪；路由器固件内不安装 Python，仅包含标准 POSIX `sh` 脚本、`systemd` 单元与纯 ISO C11 二进制（`pond`/`ponctl`，零 Rust/Cargo 依赖），不设计大而全的私有管家 CLI。
 4. **纯主线 FIT SquashFS 挂载**：借助主线内核 `CONFIG_MTD_UBI_BLOCK=y` 与 `loop` 设备偏移映射，彻底砍掉 OpenWrt 树外 `fitblk.c` 内核补丁。
 5. **100% 兼容 `pbs05/uboot-an758x` 引导契约**：产出可直接通过 `uboot-an758x` Web 恢复页与 `ubiupdatevol` 互刷的单包 FIT（`.itb`）镜像，严格保护 `bl2`、`fip`、`ubootenv*`、`factory` 分区与卷。
 
@@ -26,10 +26,11 @@ DROS（Debian-based Router Operating System，基于 Debian 的路由器操作�
 |   - common/: 全局 APT 无弱依赖、压缩索引、dpkg 文档排除、内核锁定、volatile 日志 |
 |   - trixie/ (Debian 13), bookworm/ (Debian 12): 发行版源、包名映射与兼容性配置   |
 +---------------------------------------------------------------------------------+
-| Layer 3: Feature Capabilities (features/)                                       |
-|   - router-core, pon-airoha-xpon, pon-frontend-paged-bosa, offload-airoha-ppe   |
-|   - phy-maxlinear-gpy211, wifi-mt7916-wed, usb3-storage, voip-fxs-pcm           |
-|   - 每个 Feature 封装: 内核 Kconfig 片段 + .deb 包单 + 互斥关系 + /etc 原生模板  |
+| Layer 3: Feature Capabilities (features/)  [支持 requires: 拓扑依赖展开]        |
+|   - router-core, pon-core, pon-airoha-xpon, pon-frontend-paged-bosa             |
+|   - offload-airoha-ppe, phy-maxlinear-gpy211, wifi-mt7916-wed, usb3-storage     |
+|   - voip-fxs-pcm                                                                |
+|   - 每个 Feature 封装: Kconfig 片段 + .deb 包单 + 互斥/依赖 + /etc 原生模板     |
 +---------------------------------------------------------------------------------+
 | Layer 2: Board Profiles (boards/)                                               |
 |   - 纯 YAML 声明，支持 inherits 变体继承 (如 hg5585f-common -> ct / cu)         |
@@ -91,12 +92,12 @@ Debian run-init -> /sbin/init (/lib/systemd/systemd, PID 1)
 | 业务域 | 选用软件 | 标准配置路径 | 设计要点 |
 | :--- | :--- | :--- | :--- |
 | 网口固定命名 | `systemd-udevd` + DSA | `/etc/systemd/network/1*.link` | `lan2..4` 由 DTS `label` 原生命名；`gdm1`（`offload-airoha-ppe`）、`pon0`（`pon-airoha-xpon`）、`lan1`（`phy-maxlinear-gpy211`）按 Feature 解耦匹配 `OF_FULLNAME`，`wlan*` 匹配 `Type=wlan`，全部锁定 `MACAddressPolicy=none` |
-| 桥接 / IP / VLAN / LAN DHCPv4 & RA | `systemd-networkd` | `/etc/systemd/network/*.{netdev,network}` | `br-lan` 强制 `MACAddressPolicy=none`，默认启用 `DHCPServer=yes` 与 `IPv6SendRA=yes`（下发路由器自身 DNS） |
+| 桥接 / IP / VLAN / LAN DHCPv4 & RA | `systemd-networkd` | `/etc/systemd/network/*.{netdev,network}` | `br-lan` 强制 `MACAddressPolicy=none`，默认启用 `DHCPServer=yes` 与 `IPv6SendRA=yes`（下发路由器自身 DNS）；`20-pon0.network` 归属 `pon-core` |
 | PPPoE 拨号 | `ppp` (`pppd`) | `/etc/ppp/peers/provider` | 配合标准 `pon`/`poff` 与 `usepeerdns` 自动同步上游 DNS |
-| 防火墙与硬件加速 | `nftables` | `/etc/nftables.conf`、`/etc/nftables.d/*.nft` | `flowtable` 开启 `flags offload` 驱动 NPU PPE/WED；`pon0` 通过 `10-pon0.nft` 按需注入，内置 PPPoE TCP MSS 钳制与 DHCPv6 入站放行 |
+| 防火墙与硬件加速 | `nftables` | `/etc/nftables.conf`、`/etc/nftables.d/*.nft` | `flowtable` 开启 `flags offload` 驱动 NPU PPE/WED；`pon0` 通过 `pon-core` 的 `10-pon0.nft` 按需注入，内置 PPPoE TCP MSS 钳制与 DHCPv6 入站放行 |
 | LAN DNS 缓存转发 | `dnsmasq-base` (`dnsmasq.service`) | `/etc/dnsmasq.conf`、`/etc/dnsmasq.d/` | 仅监听 `br-lan`/`lo` 53 端口提供 DNS 缓存转发（禁用 DHCP），结合 `networkd-resolvconf` 与 `pppd` 自动联动上游 DNS，禁用 `systemd-resolved` |
 | Wi-Fi 6 AP（HG5585F） | `hostapd` (`hostapd@wlan0`/`wlan1`) | `/etc/hostapd/wlan{0,1}.conf`（预置 `.example`） | 默认射频关闭防未授权接入；使用官方 `openwrt/mt76`（+ 本地 AN7581 NPU/WED 补丁集）与 `wed_enable=Y npu_enable=1` |
-| Airoha xPON 协议代理 | `airoha-pond` + `ponctl` | `/etc/airoha-pon/pon.conf` | 按 `pon-airoha-xpon` 按需编入并开机启用 `airoha-pond@line0`（带硬件平台设备检测）；打 5 行 `--config` 补丁，不占用通用 `/etc/pon/` |
+| 通用 xPON 协议代理 | `pond` + `ponctl`（`pondctl` 软链） | `/etc/pon/pon.conf`（标准 INI） | 纯 ISO C11 自研（`pon-userspace`），零第三方依赖与零 Rust；`pon-core` 自动启用 `pond@line0.service`，通过 `pon_hal_ops_t` 解耦硬件 |
 | 升级保留白名单 | `initramfs-overlay-ubi` | `/etc/sysupgrade.conf` | 跨版本刷机保留的额外路径列表 |
 | SSH 远程管理 | `openssh-server` | `/etc/ssh/sshd_config.d/` | 完整 SFTP / 现代公钥支持 |
 | VoIP（可选） | `baresip-core` | `/etc/baresip/` | 对接 `an7581-pcm` ALSA 声卡 |
@@ -117,13 +118,19 @@ Debian run-init -> /sbin/init (/lib/systemd/systemd, PID 1)
 
 ## 5. 运行时五大关键暗坑与加固措施
 
-### 5.1 PON 两阶段严格启动时序与按需启用
-上游 `openwrt-pon-userspace` 的 `airoha-pond` 只负责 OMCI/OAM 协议帧收发，不负责切换内核光口模式或下发 PLOAM SN。`pon-airoha-xpon` Feature 会按板自动启用 `airoha-pond@line0.service`（通过 `ConditionPathExists=/sys/bus/platform/devices/1fb64000.ethernet` 在无 xPON 硬件环境如 QEMU 中零报错跳过），并按两阶段启动：
-1. `ExecStartPre=/usr/libexec/pon-line-init %i`：读取 `/etc/airoha-pon/pon.conf` 对应线路段落，等待网口就绪后依次执行：
-   - `ponctl --device <pon_dev> mode set <mode>`
-   - `ponctl --device <pon_dev> identity set --serial <sn> --registration-id <regid>`
-   - `ip link set <omci0|oam0> up`
-2. `ExecStart=/usr/sbin/airoha-pond --config /etc/airoha-pon/pon.conf --line %i`
+### 5.1 通用纯 C11 PON 服务架构（`pond` / `ponctl` / `pon_hal_ops_t`）
+DROS 以纯 ISO C11（`-std=gnu11 -Wall -Wextra -Werror`、自包含 AES-128-CMAC、仅依赖 `libc` 与 `libm`）在 `packages/pon-userspace/` 实现厂商无关的通用 PON 用户态服务，并彻底拆分为 `features/pon-core`（协议与服务层）和 `features/pon-airoha-xpon`（`requires: [pon-core]`，内核模块与 `10-pon0-gdm2.link` 硬件适配层）：
+
+1. **原生 Stage-1 初始化与 Epoch Bounce（无 shell 预启动脚本）**：`pond@line0.service` 直接执行 `/usr/sbin/pond --config /etc/pon/pon.conf --line %i`（配置 `ConditionPathExists=/etc/pon/pon.conf`、`RuntimeDirectory=pond`、`RestartPreventExitStatus=78`，**不设置 `ProtectKernelTunables=yes`** 以允许写 sysfs）。启动阶段：
+   - 最多等待 `dev_wait_timeout`（默认 15s，支持环境变量 `PON_DEV_WAIT_TIMEOUT` 覆盖）；在无 PON 硬件环境（如 QEMU `virt`）中优雅返回退出码 **`78` (`EX_CONFIG`)**，避免 `systemd` 反复重启报错；
+   - 若配置了线路模式则调用 `hal->set_mode`，规范化后调用 `hal->set_identity`，再回读有效模式自动选择 **OAM**（EPON）或 **OMCI**（GPON/XG-PON/XGS-PON）；
+   - 当 `pon_dev` 处于 `IFF_UP` 且模式处于 `pending` 或待生效 SN 与 `active_sn` 不一致时，经 `SIOCSIFFLAGS` 执行一次 `DOWN -> UP` **epoch bounce**，随后拉起控制网口并进入单线程 `ppoll()` 事件循环（`AF_PACKET` 收发 + `/run/pond.<line>.sock` `0600` Unix IPC + `SIGINT`/`SIGTERM` 清理 + `pon_omci_agent_next_timeout_ms()` 定时器）。
+2. **标准 INI 配置与三级身份默认值**：`/etc/pon/pon.conf` 采用标准 INI 格式（`[line.<name>]`、`[omci.<name>]`、`[oam.<name>]`）。协议核内零硬编码厂商名/芯片名，所有身份字段按三级解析：
+   - **第一级**：`/etc/pon/pon.conf` 中的显式非空值优先；
+   - **第二级**：硬件自动推导（若 `vendor_id` 留空且 `active_serial[0..3]` 为 4 位 ASCII 大写字母/数字则提取作为 `vendor_id`，`equipment_id`/`hw_version`/`model` 取自设备树 `model`，`sw_version`/`fw_version` 取自 `/etc/os-release`，`oam.chipset_id` 取自 HAL）；
+   - **第三级**：通用 `"DROS"` 兜底。
+3. **统一 CLI（`ponctl` 与 `pondctl` 软链）**：`/usr/sbin/ponctl` 提供 `show`（汇总光功率 DOM + 注册态 + 协议状态）、`status [--json]`、`mode [get|set]`、`identity [show|set]` 及 `protocol <status|datapath|events>`，并附 `/usr/bin/pondctl -> ../sbin/ponctl` 兼容多调用入口。
+4. **HAL 硬件抽象接口**：所有底层差异收口于 `packages/pon-userspace/src/include/pon/hal.h` 的 `pon_hal_ops_t`（`open`/`close`/`read_hw_identity`/`get_mode`/`set_mode`/`set_identity`/`read_datapath`/`apply_datapath`/`clear_datapath`/`install_omci_msk`/`set_service_ready`/`format_status`），内置 `hal_linux_xpon.c`（Generic Netlink `xpon` v1 + sysfs）与 `hal_mock.c`（宿主机确定性单测后端）。
 
 ### 5.2 `br-lan` 原生 MAC 保护（防 NPU PPE 卸载失效）
 `HG5382A` 的 `gdm1`、`gdm4`（`lan1`）与 `gdm2`（`pon0`）共用 `factory` NVMEM 中的基础 MAC。`systemd-networkd` 创建虚拟网桥时默认使用 `MACAddressPolicy=persistent`（基于 `machine-id` 哈希伪造随机 MAC），这会破坏 Airoha PPE 二层/三层硬件流表匹配。DROS 在 `20-br-lan.netdev` 中强制设置：

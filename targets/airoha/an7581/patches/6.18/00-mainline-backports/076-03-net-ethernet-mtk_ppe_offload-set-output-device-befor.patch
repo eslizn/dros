@@ -3,8 +3,8 @@ From: Daniel Golle <daniel@makrotopia.org>
 Date: Thu, 23 Apr 2026 13:57:37 +0100
 Subject: [PATCH 3/9] net: ethernet: mtk_ppe_offload: set output device before
  VLAN/PPPoE push
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
+X-Upstream-Source: openwrt/openwrt
+X-Upstream-Commit: 40216cca3332c8b60d73af2645280007caf796a6
 X-Upstream-Path: target/linux/generic/pending-6.18/795-03-net-ethernet-mtk_ppe_offload-set-output-device-befor.patch
 
 In mtk_flow_offload_replace(), run mtk_flow_set_output_device() and

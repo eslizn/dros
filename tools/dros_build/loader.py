@@ -17,7 +17,7 @@ from dros_build.models import (
     SuiteEntry,
 )
 
-FORBIDDEN_CUSTOM_PATHS = ("/etc/dros", "/etc/config/", "/etc/board.json", "/etc/pon/")
+FORBIDDEN_CUSTOM_PATHS = ("/etc/dros", "/etc/config/", "/etc/board.json", "/etc/airoha-pon/")
 VALID_KERNEL_CHANNELS = ("latest-lts", "pinned-lts", "stable", "mainline", "pinned")
 
 
@@ -125,6 +125,7 @@ def load_features(repo_root: Path) -> dict[str, FeatureSpec]:
             kconfig_fragment=str(raw.get("kconfig_fragment", "")),
             rootfs_dir=rootfs_dir,
             enabled_by_default=bool(raw.get("enabled_by_default", True)),
+            requires=[str(r) for r in raw.get("requires", [])],
         )
     return features
 
@@ -146,6 +147,41 @@ def _load_board_raw(
     return _deep_merge(parent, child)
 
 
+def _expand_capabilities(
+    board_id: Any,
+    raw_caps: list[str],
+    feature_map: dict[str, FeatureSpec],
+) -> list[str]:
+    missing_caps = [c for c in raw_caps if c not in feature_map]
+    if missing_caps:
+        raise ValueError(f"Board {board_id} references unknown features: {missing_caps}")
+
+    expanded: list[str] = []
+    visited: set[str] = set()
+    visiting: list[str] = []
+
+    def visit(fid: str, *, required_by: str | None = None) -> None:
+        if fid in visited:
+            return
+        if fid in visiting:
+            cycle = " -> ".join([*visiting[visiting.index(fid) :], fid])
+            raise ValueError(f"Circular feature requires detected for board {board_id}: {cycle}")
+        if fid not in feature_map:
+            raise ValueError(
+                f"Board {board_id} feature '{required_by}' requires unknown feature: {fid}"
+            )
+        visiting.append(fid)
+        for req in feature_map[fid].requires:
+            visit(req, required_by=fid)
+        visiting.pop()
+        visited.add(fid)
+        expanded.append(fid)
+
+    for cap in raw_caps:
+        visit(cap)
+    return expanded
+
+
 def resolve_board(
     repo_root: Path,
     board_rel_path: str | Path,
@@ -156,10 +192,8 @@ def resolve_board(
     board_path = rel_path if rel_path.is_absolute() else (repo_root / rel_path)
     merged = _load_board_raw(repo_root, board_path)
 
-    caps = [str(c) for c in merged.get("capabilities", [])]
-    missing_caps = [c for c in caps if c not in feature_map]
-    if missing_caps:
-        raise ValueError(f"Board {merged.get('id')} references unknown features: {missing_caps}")
+    raw_caps = [str(c) for c in merged.get("capabilities", [])]
+    caps = _expand_capabilities(merged.get("id"), raw_caps, feature_map)
 
     replaced: set[str] = set()
     for cap in caps:
@@ -364,28 +398,32 @@ def validate_repo(repo_root: Path) -> list[str]:
                     f"Board {board.id} enables wifi-mt7916-wed without MT7916 NPU firmware"
                 )
 
-        if "pon-airoha-xpon" in board.capabilities:
-            for pon_pkg in ("airoha-pon-modules", "airoha-pon-userspace"):
-                if pon_pkg not in board.packages:
-                    errors.append(
-                        f"Board {board.id} enables pon-airoha-xpon without {pon_pkg}"
-                    )
-            if "airoha-pond@line0.service" not in board.enable_services:
+        if "pon-core" in board.capabilities:
+            if "pon-userspace" not in board.packages:
+                errors.append(f"Board {board.id} enables pon-core without pon-userspace")
+            if "pond@line0.service" not in board.enable_services:
                 errors.append(
-                    f"Board {board.id} enables pon-airoha-xpon without enabling "
-                    "airoha-pond@line0.service"
+                    f"Board {board.id} enables pon-core without enabling pond@line0.service"
                 )
         else:
-            for pon_pkg in ("airoha-pon-modules", "airoha-pon-userspace"):
-                if pon_pkg in board.packages:
-                    errors.append(
-                        f"Board {board.id} omits pon-airoha-xpon but pulls in {pon_pkg}"
-                    )
-            if "airoha-pond@line0.service" in board.enable_services:
+            if "pon-userspace" in board.packages:
+                errors.append(f"Board {board.id} omits pon-core but pulls in pon-userspace")
+            if "pond@line0.service" in board.enable_services:
                 errors.append(
-                    f"Board {board.id} omits pon-airoha-xpon but enables "
-                    "airoha-pond@line0.service"
+                    f"Board {board.id} omits pon-core but enables pond@line0.service"
                 )
+
+        if "pon-airoha-xpon" in board.capabilities:
+            if "pon-core" not in board.capabilities:
+                errors.append(f"Board {board.id} enables pon-airoha-xpon without pon-core")
+            if "airoha-pon-modules" not in board.packages:
+                errors.append(
+                    f"Board {board.id} enables pon-airoha-xpon without airoha-pon-modules"
+                )
+        elif "airoha-pon-modules" in board.packages:
+            errors.append(
+                f"Board {board.id} omits pon-airoha-xpon but pulls in airoha-pon-modules"
+            )
 
     # Keep out-of-tree kmod package manifests aligned with the primary enabled kernel stream.
     primary_kver: str | None = None

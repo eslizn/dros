@@ -41,7 +41,7 @@ def resolve_locked_kernel_version(repo_root: Path, kernel_stream: str = "6.18") 
 DEFAULT_LOCALVERSION = "-dros-an7581"
 DEFAULT_CROSS_COMPILE = "aarch64-linux-gnu-"
 DEFAULT_ARCH = "arm64"
-DEFAULT_PATCH_LAYERS = ("00-mainline-backports", "10-upstream-ponwrt", "20-custom")
+DEFAULT_PATCH_LAYERS = ("00-mainline-backports", "10-openwrt-bsp", "20-custom")
 MAX_UNCOMPRESSED_KERNEL_BYTES = 36 * 1024 * 1024  # 37,748,736 bytes
 FW_PKG_DATE = "20261228"
 WIRED_NPU_FW_VERSION = f"{FW_PKG_DATE}-1"
@@ -786,14 +786,15 @@ def build_pon_modules_deb(
     cross_compile: str = DEFAULT_CROSS_COMPILE,
     jobs: int | None = None,
 ) -> dict[str, Any]:
-    """Cross-compile openwrt-pon-drivers and package airoha-pon-modules .deb."""
+    """Cross-compile internalized airoha-pon-modules and package .deb."""
     nproc = jobs or os.cpu_count() or 4
     krel = get_kernel_release(kernel_src, arch=arch, cross_compile=cross_compile)
-    src_origin = repo_root / "build" / "sources" / "openwrt-pon-drivers"
+    pkg_dir = repo_root / "packages" / "airoha-pon-modules"
+    src_origin = pkg_dir / "src"
     if not src_origin.is_dir():
-        raise FileNotFoundError(f"openwrt-pon-drivers source not found: {src_origin}")
+        raise FileNotFoundError(f"airoha-pon-modules source not found: {src_origin}")
 
-    build_dir = repo_root / "build" / "kernel" / "oot" / "openwrt-pon-drivers"
+    build_dir = repo_root / "build" / "kernel" / "oot" / "airoha-pon-modules"
     if build_dir.exists():
         shutil.rmtree(build_dir)
     build_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -840,7 +841,7 @@ def build_pon_modules_deb(
 
     ko_files = sorted(fe_src.glob("*.ko")) + sorted(xpon_src.glob("*.ko"))
     if not ko_files:
-        raise RuntimeError("No .ko modules produced from openwrt-pon-drivers")
+        raise RuntimeError("No .ko modules produced from airoha-pon-modules")
 
     pkg_name = "airoha-pon-modules"
     deb_version = f"{kernel_version}-1"
@@ -859,7 +860,7 @@ def build_pon_modules_deb(
         mod_summaries[ko.name] = _run([modinfo, str(dest)], capture=True).stdout.strip()
 
     # Package EN7572 optical frontend firmware alongside the module.
-    fe_fw_src = build_dir / "airoha-pon-frontends" / "firmware"
+    fe_fw_src = pkg_dir / "firmware" / "airoha" / "en7572"
     if fe_fw_src.is_dir():
         fe_fw_dest = pkgroot / "lib" / "firmware" / "airoha" / "en7572"
         fe_fw_dest.mkdir(parents=True, exist_ok=True)
@@ -868,9 +869,7 @@ def build_pon_modules_deb(
             if src_fw.is_file():
                 shutil.copy2(src_fw, fe_fw_dest / fw_name)
 
-    modules_load_src = (
-        repo_root / "packages" / "airoha-pon-modules" / "etc" / "modules-load.d" / "airoha-pon.conf"
-    )
+    modules_load_src = pkg_dir / "etc" / "modules-load.d" / "airoha-pon.conf"
     modules_load_dest = pkgroot / "etc" / "modules-load.d" / "airoha-pon.conf"
     modules_load_dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(modules_load_src, modules_load_dest)
@@ -890,7 +889,7 @@ def build_pon_modules_deb(
             "Maintainer": "DROS <dev@dros.local>",
             "Depends": f"linux-image-{krel}",
             "Description": "Airoha AN7581 xPON MAC and optical frontend kernel modules\n"
-            " Built from pbs05/openwrt-pon-drivers (airoha-pon-frontends + airoha-xpon).",
+            " Built from internalized GPL-2.0 source in packages/airoha-pon-modules/.",
         },
     )
     _write_exec_script(
@@ -1135,21 +1134,30 @@ def build_npu_firmware_debs(repo_root: Path, out_dir: Path) -> dict[str, Any]:
     }
 
     # 2. MT7916 Wi-Fi offload NPU firmware with all 3 internalized RV32 TDMA hardening passes.
-    ponwrt_fw_cache = repo_root / "build" / "sources" / "ponwrt-firmware"
-    ponwrt_fw_legacy = (
-        repo_root
-        / "build"
-        / "sources"
-        / "ponwrt"
-        / "package"
-        / "firmware"
-        / "airoha-en7581-mt7916-npu-firmware"
-        / "files"
+    mt_pkg_dir = repo_root / "packages" / "airoha-npu-firmware"
+    mt_manifest = yaml.safe_load((mt_pkg_dir / "package.yaml").read_text(encoding="utf-8"))
+    mt_variant = next(
+        (
+            v
+            for v in mt_manifest.get("variants", [])
+            if isinstance(v, dict) and v.get("name") == "airoha-en7581-mt7916-npu-firmware"
+        ),
+        None,
     )
-    fw_files_dir = ponwrt_fw_cache if ponwrt_fw_cache.is_dir() else ponwrt_fw_legacy
+    if mt_variant is None:
+        raise ValueError(
+            "packages/airoha-npu-firmware/package.yaml missing variant "
+            "'airoha-en7581-mt7916-npu-firmware'"
+        )
+    expected_hashes: dict[str, str] = {}
+    for entry in mt_variant.get("files", []):
+        if isinstance(entry, dict) and entry.get("src") and entry.get("sha256"):
+            expected_hashes[Path(str(entry["src"])).name] = str(entry["sha256"]).lower()
+
+    fw_files_dir = mt_pkg_dir / "blobs"
     stock_data = fw_files_dir / "en7581_MT7916_npu_data.bin"
     stock_rv32 = fw_files_dir / "en7581_MT7916_npu_rv32.bin"
-    tools_dir = repo_root / "packages" / "airoha-npu-firmware" / "tools"
+    tools_dir = mt_pkg_dir / str(mt_variant.get("hardening_tools_dir", "tools"))
     passes = (
         tools_dir / "tdma_length_guard.py",
         tools_dir / "pipeline_order.py",
@@ -1158,6 +1166,18 @@ def build_npu_firmware_debs(repo_root: Path, out_dir: Path) -> dict[str, Any]:
     for fpath in (stock_data, stock_rv32, *passes):
         if not fpath.is_file():
             raise FileNotFoundError(f"Missing MT7916 NPU firmware input: {fpath}")
+
+    for blob in (stock_data, stock_rv32):
+        expected = expected_hashes.get(blob.name)
+        if not expected:
+            raise ValueError(
+                f"packages/airoha-npu-firmware/package.yaml missing sha256 for {blob.name}"
+            )
+        actual = _sha256(blob)
+        if actual != expected:
+            raise ValueError(
+                f"SHA-256 mismatch for {blob}: expected {expected}, got {actual}"
+            )
 
     mt_pkg = "airoha-en7581-mt7916-npu-firmware"
     mt_stage = repo_root / "build" / "kernel" / "oot" / mt_pkg

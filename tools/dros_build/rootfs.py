@@ -27,7 +27,7 @@ KNOWN_LOCAL_DROS_PACKAGES = frozenset(
         NPU_FW_MT7916,
         "airoha-pon-modules",
         "airoha-mt76-modules",
-        "airoha-pon-userspace",
+        "pon-userspace",
         "initramfs-overlay-ubi",
         "fit-ubi-upgrade",
     }
@@ -390,7 +390,7 @@ def _render_customize_script(
             '  printf "ERROR: forbidden /usr/bin/python* present in target rootfs\\n" >&2',
             "  exit 1",
             "fi",
-            'for forbidden in /etc/dros /etc/config /etc/board.json /etc/pon; do',
+            'for forbidden in /etc/dros /etc/config /etc/board.json /etc/airoha-pon; do',
             '  if [ -e "$ROOT$forbidden" ]; then',
             '    printf "ERROR: forbidden path %s present in target rootfs\\n" "$forbidden" >&2',
             "    exit 1",

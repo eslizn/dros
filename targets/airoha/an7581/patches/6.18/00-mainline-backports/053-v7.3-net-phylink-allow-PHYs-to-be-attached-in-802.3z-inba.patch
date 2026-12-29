@@ -2,8 +2,8 @@ From e5db987f5d7f314892f03ad526003f7703885f4d Mon Sep 17 00:00:00 2001
 From: "Russell King (Oracle)" <rmk+kernel@armlinux.org.uk>
 Date: Wed, 29 Jul 2026 15:42:37 +0800
 Subject: [PATCH] net: phylink: allow PHYs to be attached in 802.3z inband mode
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
+X-Upstream-Source: openwrt/openwrt
+X-Upstream-Commit: 40216cca3332c8b60d73af2645280007caf796a6
 X-Upstream-Path: target/linux/generic/backport-6.18/737-01-v7.3-net-phylink-allow-PHYs-to-be-attached-in-802.3z-inba.patch
 
 Now that we have proper decision making for inband mode support which

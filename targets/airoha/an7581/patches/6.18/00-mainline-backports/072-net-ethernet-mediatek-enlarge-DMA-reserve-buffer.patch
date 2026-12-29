@@ -1,9 +1,8 @@
 From: Chad Monroe <chad@monroe.io>
 Date: Mon, 16 Sep 2024 19:29:03 -0700
 Subject: [PATCH] net: ethernet: mediatek: increase QDMA RESV_BUF size
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
-X-Upstream-Path: target/linux/generic/pending-6.18/734-net-ethernet-mediatek-enlarge-DMA-reserve-buffer.patch
+X-Upstream-Source: dros/airoha-pon
+X-Origin-Note: Modified for AN7581/PON queue relative to openwrt/openwrt target/linux/generic/pending-6.18/734-net-ethernet-mediatek-enlarge-DMA-reserve-buffer.patch
 
 Increase QDMA RESV_BUF from 2K to 3K for netsys v2 to match Mediatek SDK[1].
 This helps reduce the possibility of Ethernet transmit timeouts.

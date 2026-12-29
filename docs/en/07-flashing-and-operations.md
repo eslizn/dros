@@ -46,19 +46,22 @@
   - Otherwise, connect directly on an isolated LAN with `ssh -tt root@192.168.1.1`. The initial password is empty and must be changed immediately. Only clients on `192.168.1.0/24` connecting to `192.168.1.1` can use empty-password SSH. Reconnect after changing it. Anyone on that LAN may claim first login. Upgrading from admin-based images disables admin and uses the new root credentials. Host keys are generated per device.
 - Keep `MACAddressPolicy=none` in `20-br-lan.netdev` so `systemd-networkd` does not synthesize a random bridge MAC and break Airoha NPU PPE offload.
 
-### 3.2 Configuring xPON Registration (`/etc/airoha-pon/pon.conf`)
-1. Edit `/etc/airoha-pon/pon.conf` with your ISP's mode (`xgpon`, `xgspon`, `epon-10g-1g`, or `epon-10g-10g`), `serial_number`, `registration_id`, `loid` / `loid_password`, etc.
-2. PON boards (`pon-airoha-xpon`) pre-enable `airoha-pond@line0.service` out of the box; restart it after editing `/etc/airoha-pon/pon.conf`:
+### 3.2 Configuring xPON Registration (`/etc/pon/pon.conf`)
+1. Edit the standard INI file `/etc/pon/pon.conf` with your ISP's `[line.line0]` `mode` (`xgpon`, `xgspon`, `epon-10g-1g`, or `epon-10g-10g`), `serial_number`, `registration_id`, and `[omci.line0]` / `[oam.line0]` `loid` / `loid_password` fields (unset values auto-derive from hardware and `/etc/os-release`, falling back to `"DROS"`).
+2. PON boards (`pon-core` + `pon-airoha-xpon`) pre-enable `pond@line0.service` out of the box; restart it after editing `/etc/pon/pon.conf`:
    ```sh
-   systemctl restart airoha-pond@line0
-   journalctl -u airoha-pond@line0 -f
+   systemctl restart pond@line0
+   journalctl -u pond@line0 -f
    ```
-   > The service runs `/usr/libexec/pon-line-init line0` first (`ponctl` configures mode/identity and brings up `omci0`/`oam0`), then starts `airoha-pond --config /etc/airoha-pon/pon.conf --line line0`.
-3. Inspect optical power and registration state:
+   > `pond` performs native Stage-1 init and conditional epoch bounce directly (no shell pre-start wrapper): it executes `/usr/sbin/pond --config /etc/pon/pon.conf --line line0`, configures mode/identity, selects OMCI or OAM from the effective mode, and brings up the control netdev. Without PON hardware (e.g. QEMU `virt`), it exits cleanly with code `78` (`EX_CONFIG`) instead of crash-looping.
+3. Inspect optical DOM power, registration, and protocol status:
    ```sh
+   ponctl show
    ponctl --device pon0 status
-   ponctl --device pon0 data-path
+   ponctl protocol status --line line0
+   ponctl protocol datapath --line line0
    ```
+   > The multicall symlink `pondctl` also supports `pondctl status --line line0`, `pondctl datapath --line line0`, and `pondctl events --line line0 --after 0`.
 
 ### 3.3 Internet VLAN, PPPoE, Wi-Fi 6 AP & Hardware Offload
 - **VLAN subinterface** (e.g. VLAN 41): Add `30-pon0.41.netdev` and `31-pon0.41.network` under `/etc/systemd/network/` attached to `pon0`, then run `networkctl reload`.

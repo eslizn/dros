@@ -1,0 +1,15 @@
+apiVersion: dros.io/v1alpha1
+kind: Package
+name: pon-userspace
+version: "0.4.0-1"
+arch: arm64
+depends: []
+description: "Generic pure ISO C11 PON userspace daemon (pond), CLI (ponctl), and INI config (/etc/pon/pon.conf)."
+install:
+  - src: etc/pon/pon.conf
+    dest: /etc/pon/pon.conf
+    mode: "0640"
+    conffile: true
+  - src: systemd/pond@.service
+    dest: /lib/systemd/system/pond@.service
+    mode: "0644"

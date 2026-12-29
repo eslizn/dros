@@ -44,13 +44,16 @@ List the desired modules under `capabilities:`; the build system merges their Kc
 | Feature ID | Default | Purpose | Key Packages / Kconfig |
 | :--- | :---: | :--- | :--- |
 | `router-core` | Per-board | Native Debian router base (networking, firewall, PPPoE, DHCPv4/RA, `dnsmasq-base` DNS forwarder, UBI Overlay boot & upgrade) | `nftables`, `ppp`, `dnsmasq-base`, `initramfs-overlay-ubi`, `fit-ubi-upgrade`, `CONFIG_WIREGUARD=m` |
-| `pon-airoha-xpon` | Per-board | Airoha AN7581 xPON MAC driver and Rust OMCI/OAM daemon (`/etc/airoha-pon/pon.conf`, auto-enables `airoha-pond@line0`) | `airoha-pon-modules`, `airoha-pon-userspace` |
+| `pon-core` | Auto-required | Vendor-neutral pure-C11 PON userspace stack (`/etc/pon/pon.conf`, enables `pond@line0.service`, `20-pon0.network`, `10-pon0.nft`) | `pon-userspace` (`pond` + `ponctl`) |
+| `pon-airoha-xpon` | Per-board | Airoha AN7581 xPON hardware adapter (`requires: [pon-core]`, internalized GPL-2.0 kmods + `10-pon0-gdm2.link`) | `airoha-pon-modules` |
 | `pon-frontend-paged-bosa` | Per-board | GN28L95 / UX3363 paged BOSA optical frontend support | Shipped inside `airoha-pon-modules` |
 | `offload-airoha-ppe` | Per-board | Airoha NPU PPE wired offload & `gdm1` conduit policy (auto-replaced when Wi-Fi WED firmware is active) | `airoha-en7581-npu-firmware` |
 | `phy-maxlinear-gpy211` | Per-board | MaxLinear GPY211C external 2.5GbE PHY (`gdm4` → `lan1`) | `CONFIG_MAXLINEAR_GPHY=y` |
 | `wifi-mt7916-wed` | Per-board | MediaTek MT7916D Wi-Fi 6 AP (with dual-band `hostapd` templates) and AN7581 NPU WED hardware offload | `hostapd`, `iw`, `wireless-regdb`, `airoha-mt76-modules`, `airoha-en7581-mt7916-npu-firmware` |
 | `usb3-storage` | Per-board | USB 3.0 host controller, removable storage (`FAT`/`exFAT`/`NTFS3`), and USB Ethernet / 4G-5G tethering backup WAN | `CONFIG_USB_XHCI_MTK=m`, `CONFIG_USB_STORAGE=m`, `CONFIG_NTFS3_FS=m`, `CONFIG_USB_RTL8152=m`, `CONFIG_USB_NET_CDC_NCM=m`, `CONFIG_USB_NET_RNDIS_HOST=m` |
 | `voip-fxs-pcm` | No (optional) | Optional VoIP FXS/PCM stack (AN7581 ASoC PCM module + `baresip-core`) | `baresip-core`, `alsa-utils`, `CONFIG_SND_SOC=m` |
+
+> **Automatic dependency expansion**: `dros_build.loader` expands `FeatureSpec.requires` via topological DFS when resolving `capabilities:` (placing prerequisites before dependents with deduplication, and raising `ValueError` on missing features or cycles). Declaring `pon-airoha-xpon` alone automatically resolves to `pon-core -> pon-airoha-xpon`.
 
 ---
 
@@ -87,14 +90,14 @@ FiberHome AN7581 boards share a 1 MiB `ubi:factory` volume (stock dumps must fir
 | `0x2010` | `0x0008` (8 B) | `fiberhome_pon_serial` | Decoded 8-byte ONU PON serial (4-byte vendor ID + 4-byte serial) |
 | `0x2020` | `0x0020` (32 B) | `fiberhome_device_serial` | Fixed-length NUL-terminated product serial |
 
-> **FHS note**: DROS does not generate OpenWrt's `/etc/board.json`. MAC addresses, optical calibration, and MT7916 EEPROM are consumed directly by the kernel via DT `nvmem-cells`. Override PON serial/LOID in userspace by editing `/etc/airoha-pon/pon.conf`.
+> **FHS note**: DROS does not generate OpenWrt's `/etc/board.json`. MAC addresses, optical calibration, and MT7916 EEPROM are consumed directly by the kernel via DT `nvmem-cells`. Override PON serial/LOID in userspace by editing the standard INI file `/etc/pon/pon.conf`.
 
 ---
 
 ## 5. New Device Onboarding SOP
 
 ### Case A: Adding Another `AN7581` Board (e.g. `HG5585F-USB-SFP` or `ZN504XG-D`)
-1. Confirm the matching `.dts` exists in `targets/airoha/an7581/dts/` (and is listed in the kernel DTS `Makefile`).
+1. Confirm the matching `.dts` exists in `targets/airoha/an7581/dts/` (shared DTS files sync from `openwrt/openwrt` via `upstream sync-openwrt`; internalized DTS files are listed in `dts/internalized-dts.txt`).
 2. Create `boards/<vendor>/<model>/board.yaml` (prefer `inherits:` from a shared base profile), filling in `kind: Board`, `kernel_loadaddr`, `dtb`, `flash`, `nvmem`, and `lan_ports`.
 3. Select the exact `capabilities:` for the hardware (omit `wifi-mt7916-wed` on wired-only boards; use `!<cap>` to drop inherited features if needed).
 4. Register the board ID in `matrix.yaml`, then validate, build, and run QEMU acceptance:
@@ -105,7 +108,13 @@ FiberHome AN7581 boards share a 1 MiB `ubi:factory` volume (stock dumps must fir
    PYTHONPATH=tools python3 -m dros_build verify qemu --image out/dros-trixie-6.18-<new_board_id>.itb --kernel build/kernel/artifacts/Image --json
    ```
 
-### Case B: Bringing Up a New SoC Family (e.g. `AN7583`, `RTL9617C`)
-1. Create `target.yaml`, `kconfig/base.config`, `dts/`, and `patches/<kver>/{00-mainline-backports,10-upstream-ponwrt,20-custom}/` under `targets/<soc>/<subtarget>/`.
-2. Register the platform's upstream kernel and driver repositories in `upstreams.lock.yaml`.
-3. Add platform-specific Feature modules (e.g. `pon-rtl9617c`), then add boards using Case A.
+### Case B: Bringing Up a Non-Airoha PON SoC Family (e.g. `AN7583`, `RTL9617C`)
+1. Create `target.yaml`, `kconfig/base.config`, `dts/`, and `patches/<kver>/{00-mainline-backports,10-openwrt-bsp,20-custom}/` under `targets/<soc>/<subtarget>/`.
+2. Register the platform's official upstream repositories in `upstreams.lock.yaml`.
+3. **Implement a `struct pon_hal_ops` backend**: Do not fork the OMCI/OAM protocol stacks or `pond`/`ponctl`. Add `packages/pon-userspace/src/hal/hal_<soc>.c` implementing `pon_hal_ops_t` from `packages/pon-userspace/src/include/pon/hal.h`:
+   - **Lifecycle & identity**: `open`, `close`, `read_hw_identity` (populate `active_serial`, `dt_model`, `chipset_id`, and `os_version` for 3-tier defaults).
+   - **Mode & registration**: `get_mode`, `set_mode`, `set_identity`, `get_identity_text`.
+   - **Datapath & security**: `read_datapath`, `apply_datapath` (return `0` on success, `-EAGAIN` while waiting for Alloc-ID, or negative `errno`), `clear_datapath`, `install_omci_msk`, `set_service_ready`.
+   - **Status reporting**: `format_status` (human or JSON DOM/registration output).
+   - Register the driver name in `src/hal/hal_registry.c` (matching `driver = <name>` in `/etc/pon/pon.conf`) and add the source file to `Makefile`.
+4. Add a platform feature (e.g. `features/pon-rtl9617c/feature.yaml`) with `requires: [pon-core]`, bundling the SoC's kernel modules and `.link` naming rule, then onboard boards via Case A.

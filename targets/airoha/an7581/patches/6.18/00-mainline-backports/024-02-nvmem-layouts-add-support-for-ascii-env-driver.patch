@@ -2,8 +2,8 @@ From 38287e8ec5c0281377fc70f11f20bcd9986a05f5 Mon Sep 17 00:00:00 2001
 From: Christian Marangi <ansuelsmth@gmail.com>
 Date: Mon, 3 Feb 2025 00:36:12 +0100
 Subject: [PATCH 2/2] nvmem: layouts: add support for ascii-env driver
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
+X-Upstream-Source: openwrt/openwrt
+X-Upstream-Commit: 40216cca3332c8b60d73af2645280007caf796a6
 X-Upstream-Path: target/linux/generic/pending-6.18/809-02-nvmem-layouts-add-support-for-ascii-env-driver.patch
 
 Add support for simple ASCII envirorment driver for NVMEM layouts.

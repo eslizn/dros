@@ -85,8 +85,8 @@ def test_cli_parses_all_m1_subcommands() -> None:
     assert ns.no_firmware is True
     assert ns.json is True
 
-    ns = parser.parse_args(["upstream", "sync-ponwrt", "--kernel-stream", "6.18"])
-    assert ns.upstream_cmd == "sync-ponwrt"
+    ns = parser.parse_args(["upstream", "sync-openwrt", "--kernel-stream", "6.18"])
+    assert ns.upstream_cmd == "sync-openwrt"
     assert ns.kernel_stream == "6.18"
 
     ns = parser.parse_args(
@@ -139,7 +139,7 @@ def test_cli_parses_all_m1_subcommands() -> None:
 def test_cli_dispatch_invokes_module_apis(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fake_fetched = {"ponwrt": tmp_path / "ponwrt"}
+    fake_fetched = {"airoha-mt76": tmp_path / "airoha-mt76"}
     with patch("dros_build.cli.fetch_upstreams", return_value=fake_fetched) as mock_fetch:
         rc = cli.main(
             [
@@ -159,7 +159,7 @@ def test_cli_dispatch_invokes_module_apis(
         cache_dir=tmp_path,
         include_firmware=False,
     )
-    assert str(tmp_path / "ponwrt") in capsys.readouterr().out
+    assert str(tmp_path / "airoha-mt76") in capsys.readouterr().out
 
     with patch(
         "dros_build.cli.build_userspace_packages",
@@ -196,7 +196,7 @@ def test_sync_helpers_and_zero_fuzz_verification(tmp_path: Path) -> None:
         " line3\n"
     )
     hdr = _extract_header(raw_patch, "abc1234567890", "target/linux/airoha/demo.patch")
-    assert "X-Upstream-Source: pbs05/ponwrt" in hdr
+    assert "X-Upstream-Source: openwrt/openwrt" in hdr
     assert "X-Upstream-Commit: abc1234567890" in hdr
     assert _touched_paths(raw_patch) == ["hello.txt"]
 
@@ -276,13 +276,13 @@ def test_kernel_kconfig_invariants_and_patch_ordering(tmp_path: Path) -> None:
     (src / "order.txt").write_text("v0\n", encoding="utf-8")
     patches = tmp_path / "q"
     (patches / "00-mainline-backports").mkdir(parents=True)
-    (patches / "10-upstream-ponwrt").mkdir(parents=True)
+    (patches / "10-openwrt-bsp").mkdir(parents=True)
     (patches / "20-custom").mkdir(parents=True)
     (patches / "00-mainline-backports" / "001.patch").write_text(
         "--- a/order.txt\n+++ b/order.txt\n@@ -1 +1 @@\n-v0\n+v1\n",
         encoding="utf-8",
     )
-    (patches / "10-upstream-ponwrt" / "001.patch").write_text(
+    (patches / "10-openwrt-bsp" / "001.patch").write_text(
         "--- a/order.txt\n+++ b/order.txt\n@@ -1 +1 @@\n-v1\n+v2\n",
         encoding="utf-8",
     )
@@ -351,7 +351,7 @@ def test_rootfs_package_selection_and_hooks(tmp_path: Path) -> None:
         "airoha-en7581-mt7916-npu-firmware",
         arch="all",
     )
-    _make_fake_deb(u_debs / "airoha-pon-userspace.deb", "airoha-pon-userspace")
+    _make_fake_deb(u_debs / "pon-userspace.deb", "pon-userspace")
     _make_fake_deb(u_debs / "initramfs-overlay-ubi.deb", "initramfs-overlay-ubi", arch="all")
     _make_fake_deb(u_debs / "fit-ubi-upgrade.deb", "fit-ubi-upgrade", arch="all")
 
@@ -809,12 +809,30 @@ def test_direct_upstreams_internalized_tools_and_release_tag_check(tmp_path: Pat
     assert ups["airoha-mt76"]["url"] == "https://github.com/openwrt/mt76.git"
     assert ups["airoha-mt76"]["commit"] == "467ae2e3f190baf737e15e318906da0dc7d0ab91"
     assert "openwrt" in ups
-    assert "fiberhome-factory" not in ups
-    assert "an758x-stock2ubi" not in ups
+    for removed in (
+        "ponwrt",
+        "openwrt-pon-drivers",
+        "openwrt-pon-userspace",
+        "fiberhome-factory",
+        "an758x-stock2ubi",
+    ):
+        assert removed not in ups
     assert ups["linux-firmware"]["tracking_mode"] == "release-tag"
 
     for script in ("tdma_length_guard.py", "pipeline_order.py", "tdma_enqueue_lock.py"):
         assert (REPO_ROOT / "packages" / "airoha-npu-firmware" / "tools" / script).is_file()
+    for blob in ("en7581_MT7916_npu_data.bin", "en7581_MT7916_npu_rv32.bin"):
+        assert (REPO_ROOT / "packages" / "airoha-npu-firmware" / "blobs" / blob).is_file()
+    assert (REPO_ROOT / "packages" / "airoha-pon-modules" / "src" / "airoha-xpon" / "src").is_dir()
+    assert (
+        REPO_ROOT
+        / "packages"
+        / "airoha-pon-modules"
+        / "firmware"
+        / "airoha"
+        / "en7572"
+        / "A60993.elf.pm"
+    ).is_file()
 
     mt76_patches = sorted(
         p.name for p in (REPO_ROOT / "packages" / "airoha-mt76-modules" / "patches").glob("*.patch")
@@ -841,12 +859,10 @@ def test_direct_upstreams_internalized_tools_and_release_tag_check(tmp_path: Pat
     ):
         fetch_upstreams(REPO_ROOT, cache_dir=tmp_path, include_firmware=True)
 
-    assert "ponwrt" not in cloned
-    assert set(cloned) == {"openwrt-pon-drivers", "openwrt-pon-userspace", "airoha-mt76"}
-    ponwrt_fw_calls = [c for c in downloaded if c[1].parent.name == "ponwrt-firmware"]
-    assert len(ponwrt_fw_calls) == 2
-    for url, _dest, sha in ponwrt_fw_calls:
-        assert "raw.githubusercontent.com/pbs05/ponwrt/" in url
+    assert set(cloned) == {"airoha-mt76"}
+    assert not [c for c in downloaded if c[1].parent.name == "ponwrt-firmware"]
+    assert not [c for c in downloaded if "ponwrt" in c[0]]
+    for _url, _dest, sha in downloaded:
         assert isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha)
 
     with (
@@ -868,48 +884,187 @@ def test_direct_upstreams_internalized_tools_and_release_tag_check(tmp_path: Pat
     assert chk["kernel_upstreams"][0]["update_available"] is False
 
 
-def test_pon_line_init_awk_parser_handles_overlapping_unquoted_values(tmp_path: Path) -> None:
-    import os
+def test_build_pon_userspace_deb_with_host_gcc(tmp_path: Path) -> None:
+    import shutil
 
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    log_file = tmp_path / "calls.log"
-    for tool in ("ponctl", "ip"):
-        stub = bin_dir / tool
-        stub.write_text(
-            f'#!/bin/sh\nprintf "{tool} %s\\n" "$*" >>"{log_file}"\n',
-            encoding="utf-8",
+    from dros_build.packages_deb import build_pon_userspace_deb
+
+    if not shutil.which("gcc") or not shutil.which("make"):
+        pytest.skip("requires host gcc and make")
+
+    out_deb = build_pon_userspace_deb(
+        REPO_ROOT,
+        out_dir=tmp_path / "debs",
+        work_dir=tmp_path / "work",
+        cc="gcc",
+        strip="strip" if shutil.which("strip") else None,
+    )
+    assert out_deb.is_file()
+    pkg = subprocess.run(
+        ["dpkg-deb", "-f", str(out_deb), "Package"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    assert pkg == "pon-userspace"
+
+    contents = subprocess.run(
+        ["dpkg-deb", "-c", str(out_deb)],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    for expected in (
+        "./usr/sbin/pond",
+        "./usr/sbin/ponctl",
+        "./usr/bin/pondctl -> ../sbin/ponctl",
+        "./etc/pon/pon.conf",
+        "./lib/systemd/system/pond@.service",
+    ):
+        assert expected in contents
+    assert "airoha-pond" not in contents
+    assert "/etc/airoha-pon" not in contents
+
+
+def test_build_npu_firmware_debs_reads_internalized_blobs_and_verifies_sha(
+    tmp_path: Path,
+) -> None:
+    import shutil
+
+    from dros_build.kernel import build_npu_firmware_debs
+
+    repo_copy = tmp_path / "repo"
+    (repo_copy / "build/sources/linux-firmware/airoha").mkdir(parents=True)
+    for fname in ("en7581_npu_data.bin", "en7581_npu_rv32.bin"):
+        (repo_copy / "build/sources/linux-firmware/airoha" / fname).write_bytes(
+            b"wired-" + fname.encode()
         )
-        stub.chmod(0o755)
 
-    conf = tmp_path / "pon.conf"
-    # Values intentionally overlap substrings of "option" and the option keys ("dev", "reg", "line")
-    conf.write_text(
-        "# Test config\n"
-        "config xpon line\n"
-        "\toption device dev # trailing comment\n"
-        "\toption mode epon-10g-10g\n"
-        "\toption serial_number ser\n"
-        "\toption registration_id reg\n\n"
-        "config oam line_oam\n"
-        "\toption line line\n"
-        "\toption device 'oam0'\n",
+    shutil.copytree(
+        REPO_ROOT / "packages/airoha-npu-firmware",
+        repo_copy / "packages/airoha-npu-firmware",
+    )
+    res = build_npu_firmware_debs(repo_copy, tmp_path / "out")
+    mt = res["airoha-en7581-mt7916-npu-firmware"]
+    assert mt["deb"].is_file()
+    assert mt["stock_rv32_sha256"] != mt["hardened_rv32_sha256"]
+
+    # Corrupting an internalized blob must fail SHA-256 verification before hardening runs.
+    corrupt_blob = repo_copy / "packages/airoha-npu-firmware/blobs/en7581_MT7916_npu_data.bin"
+    corrupt_blob.write_bytes(b"corrupted")
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        build_npu_firmware_debs(repo_copy, tmp_path / "out2")
+
+
+def test_sync_openwrt_preserves_internalized_and_merges_interleaved(tmp_path: Path) -> None:
+    import shutil
+
+    from dros_build.sync import (
+        parse_upstream_commit,
+        parse_upstream_source,
+        scan_patch_queue,
+        sync_openwrt_patches_and_dts,
+    )
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for fname in ("upstreams.lock.yaml", "matrix.yaml"):
+        shutil.copy2(REPO_ROOT / fname, repo / fname)
+
+    dts_dir = repo / "targets/airoha/an7581/dts"
+    dts_dir.mkdir(parents=True)
+    (dts_dir / "internalized-dts.txt").write_text("an7581-custom.dts\n", encoding="utf-8")
+    (dts_dir / "an7581-custom.dts").write_text(
+        '/ { model = "internalized"; };\n', encoding="utf-8"
+    )
+
+    q_dir = repo / "targets/airoha/an7581/patches/6.18"
+    (q_dir / "00-mainline-backports").mkdir(parents=True)
+    (q_dir / "10-openwrt-bsp").mkdir(parents=True)
+    (q_dir / "20-custom").mkdir(parents=True)
+
+    # Interleaved internalized patch 608 sits between official 607 and 609.
+    internal_608 = (
+        "From: Dev <dev@example.com>\n"
+        "Subject: [PATCH] step 2 internalized\n"
+        "X-Upstream-Source: dros/airoha-pon\n\n"
+        "---\n"
+        "diff --git a/seq.txt b/seq.txt\n"
+        "--- a/seq.txt\n"
+        "+++ b/seq.txt\n"
+        "@@ -1 +1 @@\n"
+        "-step1\n"
+        "+step2\n"
+    )
+    (q_dir / "10-openwrt-bsp/608-internalized.patch").write_text(internal_608, encoding="utf-8")
+    (q_dir / "20-custom/999-local.patch").write_text(
+        "From: Dev <dev@example.com>\n"
+        "Subject: [PATCH] step 4 local\n\n"
+        "---\n"
+        "diff --git a/seq.txt b/seq.txt\n"
+        "--- a/seq.txt\n"
+        "+++ b/seq.txt\n"
+        "@@ -1 +1 @@\n"
+        "-step3\n"
+        "+step4\n",
         encoding="utf-8",
     )
 
-    env = os.environ.copy()
-    env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
-    env["PON_CONF_FILE"] = str(conf)
-    env["PON_SKIP_NETDEV_WAIT"] = "1"
-    script = REPO_ROOT / "packages/airoha-pon-userspace/libexec/pon-line-init"
-    subprocess.run(["sh", str(script), "line"], env=env, check=True)
+    kernel_tree = tmp_path / "kernel"
+    _make_git_repo_with_file(kernel_tree, "seq.txt", "step0\n")
 
-    calls = log_file.read_text(encoding="utf-8").splitlines()
-    assert calls == [
-        "ponctl --device dev mode set epon-10g-10g",
-        "ponctl --device dev identity set --serial ser --registration-id reg",
-        "ip link set oam0 up",
-    ]
+    owrt = tmp_path / "openwrt"
+    owrt_dts = owrt / "target/linux/airoha/dts"
+    owrt_dts.mkdir(parents=True)
+    (owrt_dts / "an7581-shared.dts").write_text('/ { model = "shared"; };\n', encoding="utf-8")
+    (owrt_dts / "an7581-custom.dts").write_text(
+        '/ { model = "overwrite-attempt"; };\n', encoding="utf-8"
+    )
+    owrt_p = owrt / "target/linux/airoha/patches-6.18"
+    owrt_p.mkdir(parents=True)
+    (owrt_p / "607-openwrt.patch").write_text(
+        "From: Upstream <up@example.com>\nSubject: [PATCH] step 1\n\n---\n"
+        "diff --git a/seq.txt b/seq.txt\n--- a/seq.txt\n+++ b/seq.txt\n"
+        "@@ -1 +1 @@\n-step0\n+step1\n",
+        encoding="utf-8",
+    )
+    (owrt_p / "609-openwrt.patch").write_text(
+        "From: Upstream <up@example.com>\nSubject: [PATCH] step 3\n\n---\n"
+        "diff --git a/seq.txt b/seq.txt\n--- a/seq.txt\n+++ b/seq.txt\n"
+        "@@ -1 +1 @@\n-step2\n+step3\n",
+        encoding="utf-8",
+    )
+
+    with patch("dros_build.sync.LAYER_00_GENERIC_PATCHES", ()):
+        res = sync_openwrt_patches_and_dts(
+            repo,
+            openwrt_dir=owrt,
+            kernel_stream="6.18",
+            verify_tree=kernel_tree,
+        )
+
+    assert res["patches_synced"] is True
+    assert "an7581-shared.dts" in res["dts_files"]
+    assert "an7581-custom.dts" in res["preserved_dts_files"]
+    assert (dts_dir / "an7581-custom.dts").read_text(encoding="utf-8") == (
+        '/ { model = "internalized"; };\n'
+    )
+    assert (dts_dir / "an7581-shared.dts").read_text(encoding="utf-8") == (
+        '/ { model = "shared"; };\n'
+    )
+
+    p607 = q_dir / "10-openwrt-bsp/607-openwrt.patch"
+    p608 = q_dir / "10-openwrt-bsp/608-internalized.patch"
+    p609 = q_dir / "10-openwrt-bsp/609-openwrt.patch"
+    assert parse_upstream_source(p607) == "openwrt/openwrt"
+    assert parse_upstream_commit(p607) == res["openwrt_commit"]
+    assert p608.read_text(encoding="utf-8") == internal_608
+    assert parse_upstream_source(p609) == "openwrt/openwrt"
+    assert (q_dir / "20-custom/999-local.patch").is_file()
+
+    layers = {s.layer: s for s in scan_patch_queue(q_dir)}
+    assert layers["10-openwrt-bsp"].patch_count == 3
+    assert layers["10-openwrt-bsp"].provenance_count == 3
 
 
 def test_overlay_ubi_preserve_directories_and_uboot_apt_synthesis(tmp_path: Path) -> None:
@@ -1099,10 +1254,17 @@ def test_network_of_fullname_links_forwarding_sysctl_and_hostapd_hook() -> None:
     assert "tcp flags syn tcp option maxseg size set rt mtu" in nft_txt
     assert "meta l4proto { tcp, udp } ct state established flow add @f" in nft_txt
 
-    pon_nft = (
-        REPO_ROOT / "features/pon-airoha-xpon/rootfs/etc/nftables.d/10-pon0.nft"
-    ).read_text(encoding="utf-8")
+    pon_nft = (REPO_ROOT / "features/pon-core/rootfs/etc/nftables.d/10-pon0.nft").read_text(
+        encoding="utf-8"
+    )
     assert "redefine FLOWTABLE_DEVS = { pon0, lan1, lan2, lan3, lan4 }" in pon_nft
+    assert (REPO_ROOT / "features/pon-core/rootfs/etc/systemd/network/20-pon0.network").is_file()
+    assert not (
+        REPO_ROOT / "features/pon-airoha-xpon/rootfs/etc/nftables.d/10-pon0.nft"
+    ).exists()
+    assert not (
+        REPO_ROOT / "features/pon-airoha-xpon/rootfs/etc/systemd/network/20-pon0.network"
+    ).exists()
 
     dropin = (
         REPO_ROOT
@@ -1120,12 +1282,16 @@ def test_network_of_fullname_links_forwarding_sysctl_and_hostapd_hook() -> None:
     assert not (hostapd_dir / "hostapd.conf").exists()
 
 
-def test_pon_feature_decoupling_and_airoha_pon_conf_path(tmp_path: Path) -> None:
+def test_pon_feature_decoupling_and_pon_conf_path(tmp_path: Path) -> None:
     from dros_build.loader import resolve_board
 
     pon_boards = load_all_boards(REPO_ROOT)
     hg5382a = pon_boards["fiberhome_hg5382a"]
-    assert "airoha-pond@line0.service" in hg5382a.enable_services
+    assert "pon-core" in hg5382a.capabilities
+    assert "pon-airoha-xpon" in hg5382a.capabilities
+    assert "pon-userspace" in hg5382a.packages
+    assert "airoha-pon-modules" in hg5382a.packages
+    assert "pond@line0.service" in hg5382a.enable_services
     assert "dnsmasq.service" in hg5382a.enable_services
     assert "networkd-resolvconf.path" in hg5382a.enable_services
 
@@ -1153,21 +1319,23 @@ capabilities:
         encoding="utf-8",
     )
     eth_board = resolve_board(REPO_ROOT, eth_board_yaml)
+    assert "pon-core" not in eth_board.capabilities
+    assert "pon-airoha-xpon" not in eth_board.capabilities
     assert "airoha-pon-modules" not in eth_board.packages
-    assert "airoha-pon-userspace" not in eth_board.packages
-    assert "airoha-pond@line0.service" not in eth_board.enable_services
+    assert "pon-userspace" not in eth_board.packages
+    assert "pond@line0.service" not in eth_board.enable_services
     assert "dnsmasq.service" in eth_board.enable_services
+    assert all("pon-core" not in p.as_posix() for p in eth_board.rootfs_dirs)
     assert all("pon-airoha-xpon" not in p.as_posix() for p in eth_board.rootfs_dirs)
 
     for rel in (
-        "packages/airoha-pon-userspace/package.yaml",
-        "packages/airoha-pon-userspace/libexec/pon-line-init",
-        "packages/airoha-pon-userspace/systemd/airoha-pond@.service",
-        "packages/airoha-pon-userspace/patches/0001-airoha-pond-add-config-flag.patch",
+        "packages/pon-userspace/package.yaml",
+        "packages/pon-userspace/systemd/pond@.service",
     ):
         txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
-        assert "/etc/airoha-pon/pon.conf" in txt
-        assert "/etc/pon/pon.conf" not in txt
+        assert "/etc/pon/pon.conf" in txt
+        assert "/etc/airoha-pon/pon.conf" not in txt
+    assert not (REPO_ROOT / "packages/airoha-pon-userspace").exists()
 
 
 def test_networkd_resolvconf_syncs_dns_and_respects_ppp_or_manual(tmp_path: Path) -> None:

@@ -1,0 +1,10 @@
+apiVersion: dros.io/v1alpha1
+kind: Feature
+id: pon-core
+description: "Generic pure-C11 PON protocol daemon (pond), CLI (ponctl), and INI config (/etc/pon/pon.conf)."
+packages:
+  - pon-userspace
+enable_services:
+  - pond@line0.service
+rootfs_dir: rootfs
+kconfig: []

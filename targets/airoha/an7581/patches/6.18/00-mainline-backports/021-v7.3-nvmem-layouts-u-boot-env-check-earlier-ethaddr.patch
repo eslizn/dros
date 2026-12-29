@@ -2,8 +2,8 @@ From 45cb0223740b863089ce3cc523155cf7a55e1479 Mon Sep 17 00:00:00 2001
 From: Tomasz Maciej Nowak <tmn505@gmail.com>
 Date: Sat, 30 May 2026 21:53:33 +0100
 Subject: nvmem: layouts: u-boot-env: check earlier for ethaddr length
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
+X-Upstream-Source: openwrt/openwrt
+X-Upstream-Commit: 40216cca3332c8b60d73af2645280007caf796a6
 X-Upstream-Path: target/linux/generic/backport-6.18/050-v7.3-nvmem-layouts-u-boot-env-check-earlier-ethaddr.patch
 
 Unfortunately the ethaddr value in U-Boot environment might be enclosed

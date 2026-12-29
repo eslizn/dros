@@ -3,8 +3,8 @@ From: Christian Marangi <ansuelsmth@gmail.com>
 Date: Thu, 13 Aug 2026 10:35:09 +0200
 Subject: [PATCH 04/12] net: phylink: save phylink instance fwnode on
  phylink_create
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
+X-Upstream-Source: openwrt/openwrt
+X-Upstream-Commit: 40216cca3332c8b60d73af2645280007caf796a6
 X-Upstream-Path: target/linux/generic/pending-6.18/737-04-net-phylink-save-phylink-instance-fwnode-on-phylink_.patch
 
 The firmware node associated with the phylink instance might differ from

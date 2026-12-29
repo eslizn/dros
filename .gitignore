@@ -1,5 +1,6 @@
 # Build outputs and caches
 build/
+build-test/
 out/
 .cache/
 worktrees/

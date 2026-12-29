@@ -1,8 +1,8 @@
 From: George Moussalem <george.moussalem@outlook.com>
 Date: Thu, 06 Feb 2025 21:55:28 +0400
 Subject: [PATCH] nvmem: layouts: ascii-env handle CRLF while parsing
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
+X-Upstream-Source: openwrt/openwrt
+X-Upstream-Commit: 40216cca3332c8b60d73af2645280007caf796a6
 X-Upstream-Path: target/linux/generic/pending-6.18/809-03-nvmem-layouts-ascii-env-handle-CRLF-while-parsing.patch
 
 The current driver supports LF line endings only.

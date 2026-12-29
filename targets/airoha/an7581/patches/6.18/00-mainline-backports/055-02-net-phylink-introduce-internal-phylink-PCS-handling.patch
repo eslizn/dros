@@ -2,9 +2,8 @@ From 20260901083001.8044-3-ansuelsmth@gmail.com Mon Sep 17 00:00:00 2001
 From: Christian Marangi <ansuelsmth@gmail.com>
 Date: Tue,  1 Sep 2026 10:29:17 +0200
 Subject: [PATCH net-next v15 02/12] net: phylink: introduce internal phylink PCS handling
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
-X-Upstream-Path: target/linux/generic/pending-6.18/737-02-net-phylink-introduce-internal-phylink-PCS-handling.patch
+X-Upstream-Source: dros/airoha-pon
+X-Origin-Note: Modified for AN7581/PON queue relative to openwrt/openwrt target/linux/generic/pending-6.18/737-02-net-phylink-introduce-internal-phylink-PCS-handling.patch
 
 Introduce internal handling of PCS for phylink. This is an alternative
 way to .mac_select_pcs that moves the selection logic of the PCS entirely

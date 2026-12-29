@@ -33,11 +33,11 @@ DROS builds on official Debian (Debian 12 `bookworm` and Debian 13 `trixie`), pr
 | Area | Capabilities & Design Highlights |
 | :--- | :--- |
 | **Authentic Debian** | Zero proprietary config directories (no `/etc/dros/`, `/etc/config/`, or `/etc/board.json`). Every subsystem uses standard Debian `/etc` paths, online `apt install` works out of the box, and target images ship zero Python. |
-| **Native 10G xPON ONU** | Conditionally packaged and auto-enabled per board via `pon-airoha-xpon` (`airoha-pond@line0` OMCI/OAM daemon + `ponctl`), supporting `XG-PON`, `XGS-PON`, and `10G-EPON`. Reads factory optical calibration natively via kernel NVMEM, allows SN / Registration ID / LOID customization in `/etc/airoha-pon/pon.conf`, and keeps pure-Ethernet boards free of PON coupling. |
+| **Generic Pure-C11 10G xPON** | Split into vendor-neutral `pon-core` (pure-C11 `pon-userspace`: `pond` + `ponctl`, `XG-PON` / `XGS-PON` / `10G-EPON`, zero Rust/Cargo) and hardware adapter `pon-airoha-xpon` (`requires: [pon-core]`, internalized GPL-2.0 `airoha-pon-modules`). Uses standard INI `/etc/pon/pon.conf` with 3-tier identity defaults; pure-Ethernet boards stay free of PON coupling. |
 | **Wire-Speed Hardware Offload** | `nftables` `flowtable` (`flags offload`) drives Airoha NPU PPE (wired) and MT7916 Wi-Fi 6 WED (wireless, via official `openwrt/mt76` + 18 local patches). Wired and wireless NPU firmware packages are strictly isolated per board to prevent boot crashes. |
 | **Flash-Friendly & Atomic Upgrades** | `49–55 MiB` External-Data FIT `.itb` (mainline `ubiblock` + read-only SquashFS XZ ARM BCJ) paired with `UBIFS zstd` OverlayFS, volatile RAM journal, and `zram` to minimize NAND wear. First boot automatically reserves a `64 MiB` staging area, enabling SHA-256 readback-verified `fit-sysupgrade`, one-command `--rollback`, cross-version config preservation, and `apt-restore-packages`. |
 | **Out-of-the-Box Routing & Safe Defaults** | `systemd-networkd` manages LAN DHCPv4 and IPv6 RA while `dnsmasq-base` serves DNS-only caching/forwarding on `br-lan` / `lo` port 53 with automatic upstream DNS sync. Ships modular `WireGuard`, USB Ethernet / 4G-5G tethering backup WAN, and `FAT`/`exFAT`/`NTFS3`; Wi-Fi 6 radios stay off by default with dual-band `hostapd` templates. |
-| **Multi-Suite Matrix & Automated Verification** | Tracks the **latest active Linux LTS (`longterm`)** by default (automatically ignoring non-LTS `stable`/`mainline` releases), sharing one LTS kernel `.deb` across `bookworm` and `trixie` with a 3-layer zero-fuzz patch queue and automated `verify qemu` (`256 MiB nandsim`). |
+| **Multi-Suite Matrix & Automated Verification** | Tracks the **latest active Linux LTS (`longterm`)** by default (automatically ignoring non-LTS `stable`/`mainline` releases), sharing one LTS kernel `.deb` across `bookworm` and `trixie` with a 3-layer zero-fuzz patch queue, host ASan/UBSan C11 tests, and automated `verify qemu` (`256 MiB nandsim`). |
 
 ---
 
@@ -76,7 +76,7 @@ flowchart LR
 | PPPoE dialing | `ppp` (`pppd`) | `/etc/ppp/peers/` |
 | LAN DNS cache & forwarder | `dnsmasq-base` (`dnsmasq.service`) | `/etc/dnsmasq.conf`, `/etc/dnsmasq.d/` |
 | Wi-Fi 6 AP (HG5585F only, off by default) | `hostapd` (`hostapd@wlan0` / `wlan1`) | `/etc/hostapd/wlan0.conf`, `wlan1.conf` (`.example` templates included) |
-| Airoha xPON line config (OMCI / OAM) | `airoha-pond` + `ponctl` | `/etc/airoha-pon/pon.conf` |
+| Generic xPON line config (OMCI / OAM) | `pond` + `ponctl` (`pondctl` symlink) | `/etc/pon/pon.conf` (standard INI) |
 | Upgrade preserve whitelist | `fit-sysupgrade` / `initramfs-overlay-ubi` | `/etc/sysupgrade.conf` |
 | VoIP SIP endpoint (optional) | `baresip-core` | `/etc/baresip/` |
 
@@ -86,7 +86,7 @@ flowchart LR
 
 ### Cross-Platform Build with Docker (Linux / macOS / WSL2)
 
-The repository includes a multi-arch [Dockerfile](Dockerfile) (`linux/amd64` and Apple Silicon `linux/arm64`) and wrapper script [docker-build.sh](tools/docker-build.sh) bundling the cross-compiler toolchain, Rust `stable` (for `Cargo.lock` v4), `mmdebstrap`, `qemu-user-static` (`binfmt_misc`), and `qemu-system-aarch64`. `--privileged` is used only for `arm64` chroot mounts and `binfmt_misc` registration; the entrypoint restores `out/` ownership back to your host UID:GID on exit:
+The repository includes a multi-arch [Dockerfile](Dockerfile) (`linux/amd64` and Apple Silicon `linux/arm64`) and wrapper script [docker-build.sh](tools/docker-build.sh) bundling only the pure-C cross-compiler (`gcc-aarch64-linux-gnu`, **zero Rust/Cargo or `g++` dependencies**), `mmdebstrap`, `qemu-user-static` (`binfmt_misc`), and `qemu-system-aarch64`. `--privileged` is used only for `arm64` chroot mounts and `binfmt_misc` registration; the entrypoint restores `out/` ownership back to your host UID:GID on exit:
 
 ```bash
 # Build all 6 production FIT (.itb) images (auto-builds the builder image on first run)
@@ -121,12 +121,13 @@ PYTHONPATH=tools python3 -m dros_build validate
 PYTHONPATH=tools python3 -m dros_build board list
 PYTHONPATH=tools python3 -m dros_build matrix list --json
 
-# Build kernel, userspace .debs, and a target FIT .itb image
+# Build kernel, pure-C11 userspace .debs, and a target FIT .itb image
 PYTHONPATH=tools python3 -m dros_build build kernel --kernel-stream 6.18
 PYTHONPATH=tools python3 -m dros_build build packages --out-dir build/debs/userspace
 PYTHONPATH=tools python3 -m dros_build build image --board fiberhome_hg5382a --suite trixie --kernel-stream 6.18
 
-# Run end-to-end QEMU verification (256 MiB NAND sim + auto-resize + upgrade/rollback/reconcile)
+# Run host C11 ASan/UBSan tests and end-to-end QEMU verification
+make -C packages/pon-userspace test-asan
 PYTHONPATH=tools python3 -m dros_build verify qemu \
   --image out/dros-trixie-6.18-fiberhome_hg5382a.itb \
   --kernel build/kernel/artifacts/Image \
@@ -139,16 +140,17 @@ PYTHONPATH=tools python3 -m dros_build verify qemu \
 
 ## Onboarding New Devices
 
-DROS composes declarative YAML layers: **`targets/` (SoC BSP) + `features/` (plug-and-play capabilities) + `boards/` (board profiles)**. Adding a board on an existing SoC requires **zero pipeline code changes**.
+DROS composes declarative YAML layers: **`targets/` (SoC BSP) + `features/` (plug-and-play capabilities with topological `requires:` expansion) + `boards/` (board profiles)**. Adding a board on an existing SoC requires **zero pipeline code changes**.
 
 ### Plug-and-Play Capability Modules (`features/`)
 
 | Feature ID | Description |
 | :--- | :--- |
 | `router-core` | Core Debian router stack (`systemd-networkd`, `nftables`, `ppp`, `dnsmasq-base` DNS forwarder, `WireGuard` kmod, `initramfs-overlay-ubi`, `fit-sysupgrade`) |
-| `pon-airoha-xpon` | Airoha AN7581 xPON MAC driver and Rust OMCI/OAM daemon (`/etc/airoha-pon/pon.conf`, auto-enables `airoha-pond@line0` per board) |
+| `pon-core` | Vendor-neutral pure-C11 PON userspace stack (`pon-userspace`: `pond` + `ponctl`, `/etc/pon/pon.conf`, `pond@line0.service`, `20-pon0.network`, `10-pon0.nft`) |
+| `pon-airoha-xpon` | Airoha AN7581 xPON hardware adapter (`requires: [pon-core]`, internalized GPL-2.0 `airoha-pon-modules` + `10-pon0-gdm2.link`) |
 | `pon-frontend-paged-bosa` | GN28L95 / UX3363 paged BOSA optical frontend support |
-| `offload-airoha-ppe` | Airoha NPU PPE wired hardware flow offload & `gdm1` DSA conduit policy (automatically replaced with MT7916 firmware when Wi-Fi WED is enabled) |
+| `offload-airoha-ppe` | Airoha NPU PPE wired hardware flow offload & `gdm1` DSA conduit policy (automatically replaced with internalized MT7916 firmware when Wi-Fi WED is enabled) |
 | `phy-maxlinear-gpy211` | MaxLinear GPY211C external 2.5GbE PHY (`gdm4` → `lan1`) |
 | `wifi-mt7916-wed` | MediaTek MT7916D Wi-Fi 6 AP (`hostapd` dual-band templates + `openwrt/mt76`) with NPU WED hardware offload |
 | `usb3-storage` | USB 3.0 host controller, removable storage (`ext4` / `FAT32` / `exFAT` / `NTFS3`), and USB Ethernet / 4G-5G tethering backup WAN support |
@@ -156,10 +158,10 @@ DROS composes declarative YAML layers: **`targets/` (SoC BSP) + `features/` (plu
 
 ### 4 Steps to Add a Board on an Existing SoC
 
-1. **Sync the DTS**: Ensure `<board>.dts` is present under `targets/<family>/<subtarget>/dts/` (e.g., synced from `pbs05/ponwrt` and added to the DTS build list).
+1. **Sync the DTS**: Ensure `<board>.dts` is present under `targets/<family>/<subtarget>/dts/` (shared DTS files sync from `openwrt/openwrt` via `upstream sync-openwrt`; internalized DTS files are listed in `dts/internalized-dts.txt`).
 2. **Create `board.yaml`**: Add `boards/<vendor>/<model>/board.yaml` (using `inherits:` to reuse a shared base profile).
 3. **Register and validate**: Add the board ID to `matrix.yaml`, then run `validate` and `board show <new_board_id>`.
-4. **Build and verify in QEMU**: Run `build image` and `verify qemu --json` to pass all 9 automated checks.
+4. **Build and verify in QEMU**: Run `build image` and `verify qemu --json` to pass all automated gates.
 
 <details>
 <summary><b>Expand: <code>boards/fiberhome/hg5585f-ct/board.yaml</code> example & validation commands</b></summary>
@@ -198,25 +200,33 @@ PYTHONPATH=tools python3 -m dros_build verify qemu \
 </details>
 
 > [!NOTE]
-> **Bringing up a new SoC platform** (e.g., `AN7583`, `RTL9617C`): add `target.yaml`, `kconfig/base.config`, `dts/`, and patch queues under `targets/<family>/<subtarget>/`, register its upstream sources in `upstreams.lock.yaml`, then follow the same 4 steps above. Full specification: [04. Board Porting Guide](docs/en/04-board-porting-guide.md).
+> **Bringing up a new SoC platform** (e.g., `AN7583`, `RTL9617C`): add `target.yaml`, `kconfig/base.config`, `dts/`, and patch queues under `targets/<family>/<subtarget>/`, implement a `struct pon_hal_ops` (`pon_hal_ops_t`) backend under `packages/pon-userspace/src/hal/`, and add a platform feature with `requires: [pon-core]` to reuse the generic `pond` and `ponctl` binaries. Full specification: [04. Board Porting Guide](docs/en/04-board-porting-guide.md).
 
 ---
 
 ## Upstream Dependencies & Locked Versions
 
-All non-APT upstream repositories, source tarballs, and firmware blobs are pinned in [upstreams.lock.yaml](upstreams.lock.yaml) (Debian suites are declared under `suites/*/suite.yaml`):
+All external upstream repositories, source tarballs, and firmware blobs point directly to official upstreams and are pinned in [upstreams.lock.yaml](upstreams.lock.yaml) (Debian suites are declared under `suites/*/suite.yaml`):
 
 | Upstream ID | Source / Branch | Locked Version / Commit | Role |
 | :--- | :--- | :--- | :--- |
 | `linux-6.18` | [kernel.org `linux-6.18.y`](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git) (`longterm`) | `6.18.71` | Primary LTS kernel baseline (`latest-lts` default; ignores non-LTS `stable`/`mainline`; `linux-next-lts` reserved) |
 | `Debian` | [deb.debian.org](https://deb.debian.org/debian) / `security.debian.org` (`arm64`) | Debian 13 `trixie` / 12 `bookworm` | Authentic `glibc` + `systemd` + `apt`/`dpkg` userland base (`stable-and-lts`) |
-| `openwrt` | [openwrt/openwrt](https://github.com/openwrt/openwrt) (`main`) | `40216cca3332` (`2026-12-28`) | Direct upstream for generic 6.18 backports and base AN7581 SoC patches/DTS (`164` patches + `27` shared DTS) |
-| `ponwrt` | [pbs05/ponwrt](https://github.com/pbs05/ponwrt) (`master`) | `c2dec6dfb812` (`2026-12-22`) | PON/FiberHome overlay (`54` patches + `25` DTS synced on demand; regular builds fetch only 2 SHA256-verified MT7916 NPU blobs, 3 hardening scripts internalized in `packages/airoha-npu-firmware/tools/`) |
-| `openwrt-pon-drivers` | [pbs05/openwrt-pon-drivers](https://github.com/pbs05/openwrt-pon-drivers) (`main`) | `bea1486fc63c` (`2026-12-19`) | First-party out-of-tree kernel modules: `airoha-xpon`, `airoha-pon-frontends` (`paged-bosa` / `en7572`) |
-| `openwrt-pon-userspace` | [pbs05/openwrt-pon-userspace](https://github.com/pbs05/openwrt-pon-userspace) (`main`) | `c5c145a5dd55` (`2026-12-19`) | First-party Rust OMCI/OAM daemon `airoha-pond` (`0.3.0`) & `ponctl` (`0.2.0`), plus 5-line `--config` patch |
+| `openwrt` | [openwrt/openwrt](https://github.com/openwrt/openwrt) (`main`) | `40216cca3332` (`2026-12-28`) | Direct upstream for generic 6.18 backports and base AN7581 SoC patches/DTS (`44` generic + `153` Airoha patches, `6` shared DTS) |
 | `airoha-mt76` | [openwrt/mt76](https://github.com/openwrt/mt76) (`master`) | `467ae2e3f190` (`2026-10-08`) | Official `openwrt/mt76` + `18` local patches (`17` MT7916 NPU/WED + Linux 6.18 `mac80211` compat) |
 | `linux-firmware` | [kernel.org `linux-firmware.git`](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git) (`release-tag`) | `20261224` / `6569e83cfaab` | Tracked by `YYYYMMDD` release tags: EN7581 NPU base and MT7916 firmware (per-file SHA256 verified) |
 | `uboot-an758x` | [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x) (`main`) | `4686fb7f71d7` (`2026-12-19`) | Bootloader and UBI layout contract reference (`64 MiB` `$loadaddr` / `$verifyaddr` window; not built) |
+
+### Internalized Components (Zero Third-Party Fork Build Dependencies)
+
+PON drivers, MT7916 NPU blobs/tools, and FiberHome/PON kernel patches/DTS live directly in this repository alongside the pure-C11 generic PON userspace stack. Regular builds fetch zero unofficial forks:
+
+| In-Tree Path | License / Origin Tag | Contents |
+| :--- | :--- | :--- |
+| `packages/pon-userspace/` | ISO C11 (zero Rust/Cargo) | Generic `pond` + `ponctl` (`pondctl` symlink), self-contained AES-128-CMAC, OMCI/OAM stacks, and `pon_hal_ops_t` HAL |
+| `packages/airoha-pon-modules/` | `GPL-2.0-only` (see `ORIGIN.md`) | `airoha-pon-frontends` + `airoha-xpon` sources and EN7572 optical firmware `A60993.elf.{pm,dm}` |
+| `packages/airoha-npu-firmware/{blobs,tools}/` | SHA-256 locked | Stock MT7916 NPU blobs (`en7581_MT7916_npu_{data,rv32}.bin`) and 3 RV32 TDMA hardening passes |
+| `targets/airoha/an7581/` | `X-Upstream-Source: dros/airoha-pon` | `95` PON/FiberHome/AN7581 patches (`00`: `35`, `10`: `60`), `31` internalized DTS (`dts/internalized-dts.txt`), and `2` `20-custom` patches |
 
 > External stock migration tools (`fiberhome-factory`, `an758x-stock2ubi`) are not build dependencies; see [07. Flashing & Operations Guide](docs/en/07-flashing-and-operations.md). Run `PYTHONPATH=tools python3 -m dros_build upstream status` to inspect locks or `upstream check` to probe remotes; see [03. Upstream Patch Pipeline](docs/en/03-upstream-and-patches.md) to adjust tracking policy.
 
@@ -228,19 +238,19 @@ Browse the full [Docs Index](docs/en/README.md) ([中文文档](docs/README.md))
 
 | Category | Document | Coverage |
 | :--- | :--- | :--- |
-| **Getting Started & Ops** | [07. Flashing, Daily Operations & Rollback Guide](docs/en/07-flashing-and-operations.md) | Stock backups, `factory` conversion, Web Recovery, live upgrades & `--rollback` |
-| **Porting New Devices** | [04. Board Porting Guide & FiberHome Variant Specs](docs/en/04-board-porting-guide.md) | `board.yaml`, `features/`, NVMEM layout & new SoC onboarding SOP |
-| **Architecture** | [01. Layered Architecture & Native Debian Control Plane](docs/en/01-architecture.md) | Control plane, data path, hardware offload loop & runtime hardening |
+| **Getting Started & Ops** | [07. Flashing, Daily Operations & Rollback Guide](docs/en/07-flashing-and-operations.md) | Stock backups, `factory` conversion, Web Recovery, `/etc/pon/pon.conf` & `--rollback` |
+| **Porting New Devices** | [04. Board Porting Guide & FiberHome Variant Specs](docs/en/04-board-porting-guide.md) | `board.yaml`, `features/`, `pon_hal_ops_t` & new SoC onboarding SOP |
+| **Architecture** | [01. Layered Architecture & Native Debian Control Plane](docs/en/01-architecture.md) | Control plane, pure-C11 generic PON service, data path, hardware offload & hardening |
 | **Storage & Trimming** | [02. Storage Layout, Memory Gates & Trimming](docs/en/02-storage-and-trimming.md) | 256M NAND UBI layout, dual memory-window gates & size optimization |
-| **Pipeline & Patches** | [03. 2D Build Matrix & Upstream Patch Pipeline](docs/en/03-upstream-and-patches.md) | `latest-lts` policy, 3-layer zero-fuzz patch queue & sync tooling |
+| **Pipeline & Patches** | [03. 2D Build Matrix & Upstream Patch Pipeline](docs/en/03-upstream-and-patches.md) | `latest-lts` policy, direct `openwrt/openwrt` 3-layer zero-fuzz queue & sync tooling |
 | **VoIP Roadmap** | [05. VoIP (FXS/PCM) Technical Roadmap](docs/en/05-voip-fxs-roadmap.md) | AN7581 PCM driver, SLIC probing & `baresip-core` integration |
-| **Verification** | [06. M1 End-to-End Acceptance Report](docs/en/06-acceptance-report.md) | All 6 production `.itb` sizes, FHS audit & QEMU test matrix |
+| **Verification** | [06. M1 End-to-End Acceptance Report](docs/en/06-acceptance-report.md) | Production `.itb` sizes, FHS audit & QEMU test matrix |
 
 ---
 
 ## Acknowledgements & Disclaimer
 
-Upstream BSP, driver, and bootloader contracts draw on [openwrt/openwrt](https://github.com/openwrt/openwrt), [openwrt/mt76](https://github.com/openwrt/mt76), [pbs05/ponwrt](https://github.com/pbs05/ponwrt), [pbs05/openwrt-pon-drivers](https://github.com/pbs05/openwrt-pon-drivers), [pbs05/openwrt-pon-userspace](https://github.com/pbs05/openwrt-pon-userspace), [pbs05/mt76](https://github.com/pbs05/mt76), and [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x).
+Upstream BSP, driver, and bootloader contracts draw on [openwrt/openwrt](https://github.com/openwrt/openwrt), [openwrt/mt76](https://github.com/openwrt/mt76), [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x), and prior open-source AN7581 xPON kernel driver and reference work (internalization provenance is recorded in `packages/airoha-pon-modules/ORIGIN.md`).
 
 > [!WARNING]
 > This project is intended for technical research and open-source firmware development. Flashing ONU firmware or modifying optical/PON identity parameters can brick your device, erase unique calibration data, or prevent OLT registration. Always back up your full stock flash and `factory` partition first, and comply with local regulations and ISP policies.

@@ -2,9 +2,8 @@ From fd0e523037439520813db7c57df5bd37cdf40f7e Mon Sep 17 00:00:00 2001
 From: Christian Marangi <ansuelsmth@gmail.com>
 Date: Mon, 3 Feb 2025 00:10:18 +0100
 Subject: [PATCH 1/2] nvmem: core: generalize "mac-base" cells handling
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
-X-Upstream-Path: target/linux/generic/pending-6.18/809-01-nvmem-core-generalize-mac-base-cells-handling.patch
+X-Upstream-Source: dros/airoha-pon
+X-Origin-Note: Rebased against Linux 6.18.71 from openwrt/openwrt target/linux/generic/pending-6.18/809-01-nvmem-core-generalize-mac-base-cells-handling.patch
 
 Generalize support of "mac-base" nvmem cells and provide a GPL symbol to
 permit also other NVMEM layout driver to parse mac-base cells.

@@ -19,9 +19,7 @@ fix_ownership() {
         /workspace/build/sources \
         /workspace/build/kernel \
         /workspace/build/debs \
-        /workspace/build/userspace \
-        /workspace/build/.cargo-registry \
-        /workspace/build/.cargo-git; do
+        /workspace/build/userspace; do
         if [ -e "${path}" ]; then
             chown -R "${uid}:${gid}" "${path}" 2>/dev/null || true
         fi

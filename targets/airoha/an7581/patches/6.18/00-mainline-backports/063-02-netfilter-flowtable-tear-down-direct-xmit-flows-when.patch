@@ -3,9 +3,8 @@ From: Pablo Neira Ayuso <pablo@netfilter.org>
 Date: Wed, 14 Oct 2026 23:02:56 +0200
 Subject: [PATCH] netfilter: flowtable: tear down direct xmit flows when
  the fdb entry moves
-X-Upstream-Source: pbs05/ponwrt
-X-Upstream-Commit: c2dec6dfb81255ba739eec13f186573318316fb8
-X-Upstream-Path: target/linux/generic/pending-6.18/708-netfilter-flowtable-tear-down-direct-xmit-flows-when.patch
+X-Upstream-Source: dros/airoha-pon
+X-Origin-Note: Modified for AN7581/PON queue relative to openwrt/openwrt target/linux/generic/pending-6.18/708-netfilter-flowtable-tear-down-direct-xmit-flows-when.patch
 
 A direct xmit flow that reaches a bridge port keeps sending to that port
 when the host moves to another port of the bridge, and packets from the
