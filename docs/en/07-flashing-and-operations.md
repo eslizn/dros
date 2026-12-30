@@ -87,6 +87,34 @@ apt update && apt install -y tcpdump iperf3 wireguard-tools
 - The kernel ships `CONFIG_WIREGUARD=m`, USB Ethernet / 4G-5G tethering backup WAN modules (`r8152`, `cdc_ether`, `cdc_ncm`, `rndis_host`), and removable storage `vfat`/`exfat`/`ntfs3` modules ready for immediate use.
 - `00-hold-kernel` pins `linux-image-*`, `airoha-pon-modules`, `airoha-mt76-modules`, and `initramfs-overlay-ubi` at `Pin-Priority: -1` so `apt upgrade` never drifts out of sync with the kernel inside `fit`.
 
+### 3.5 Hardware Temperature & Optical DOM Monitoring
+The kernel ships built-in `CONFIG_HWMON=y` and `CONFIG_THERMAL_HWMON=y` (while pruning unrelated `arm64` `defconfig` `CONFIG_SENSORS_*` drivers), exposing onboard sensors out of the box:
+
+| Sensor Source | Supported Boards | Interface / Sysfs Path | Notes |
+| --- | --- | --- | --- |
+| Airoha AN7581 SoC Main (`cpu-thermal`) | All 3 boards | `/sys/class/thermal/thermal_zone0/temp` and `/sys/class/hwmon/hwmon*/temp1_input` | Automatically bridged to `hwmon` via `THERMAL_HWMON` |
+| Airoha AN7581 CPU Die (`cpu-die-thermal`) | All 3 boards | `/sys/class/thermal/thermal_zone1/temp` and `/sys/class/hwmon/hwmon*/temp1_input` | Automatically bridged to `hwmon` via `THERMAL_HWMON` |
+| MaxLinear GPY211C 2.5GbE PHY | `HG5382A`, `HG5585F-CT` | `/sys/class/hwmon/hwmon*/temp1_input` | Built into `mxl-gpy` (auto-selects `CONFIG_POLYNOMIAL=y`) |
+| MediaTek MT7916D Wi-Fi 6 | `HG5585F-CT`, `HG5585F-CU` | `/sys/class/hwmon/hwmon*/{temp1_input,temp1_crit,temp1_max,throttle1}` | Registered once `mt7915e` loads and radios initialize |
+| PON Optical Frontend / BOSA (DOM) | All 3 boards | `ponctl show` / `ponctl --device pon0 status` | Reports `temperature_celsius` and Rx/Tx optical power |
+
+Zero-dependency readout (`sysfs` temperatures are in millidegrees Celsius; divide by `1000` for `°C`):
+```sh
+for d in /sys/class/hwmon/hwmon*; do
+  name=$(cat "$d/name" 2>/dev/null)
+  for t in "$d"/temp*_input; do
+    [ -r "$t" ] || continue
+    raw=$(cat "$t")
+    printf '%s (%s): %s.%03d C\n' "$name" "${t##*/}" "$((raw / 1000))" "$((raw % 1000))"
+  done
+done
+ponctl show
+```
+For formatted `sensors` output, install the standard Debian package:
+```sh
+apt update && apt install -y lm-sensors && sensors
+```
+
 ---
 
 ## 4. Live Atomic Upgrades, Instant Rollback & Factory Reset

@@ -283,6 +283,10 @@ def _assert_kconfig_invariants(config_path: Path) -> None:
         "CONFIG_USB_NET_RNDIS_HOST",
         "CONFIG_NTFS3_FS",
         "CONFIG_MTD_NAND_NANDSIM",
+        "CONFIG_THERMAL",
+        "CONFIG_AIROHA_THERMAL",
+        "CONFIG_HWMON",
+        "CONFIG_THERMAL_HWMON",
     )
     missing = [sym for sym in required_symbols if cfg.get(sym) not in ("y", "m")]
     if missing:
@@ -340,7 +344,6 @@ def _unused_defconfig_disables(
         "CONFIG_TCG_TPM",
         "CONFIG_PSTORE",
         "CONFIG_AUDIT",
-        "CONFIG_HWMON",
         "CONFIG_FB",
         "CONFIG_BACKLIGHT_CLASS_DEVICE",
         "CONFIG_HID",
@@ -492,6 +495,8 @@ def _unused_defconfig_disables(
         elif sym.startswith("CONFIG_CRYPTO_DEV_"):
             disabled_set.add(sym)
         elif sym.startswith("CONFIG_DRM_"):
+            disabled_set.add(sym)
+        elif sym.startswith("CONFIG_SENSORS_"):
             disabled_set.add(sym)
     for sym in explicit_disables:
         if cfg.get(sym) in ("y", "m"):

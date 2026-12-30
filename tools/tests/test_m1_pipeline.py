@@ -15,6 +15,7 @@ from dros_build.fit_image import FIT_ALIGN_BYTES, MIB, pack_fit_image
 from dros_build.kernel import (
     _assert_kconfig_invariants,
     _parse_kconfig,
+    _unused_defconfig_disables,
     apply_patch_queue,
     validate_dtb,
 )
@@ -246,6 +247,10 @@ def test_kernel_kconfig_invariants_and_patch_ordering(tmp_path: Path) -> None:
         "CONFIG_USB_NET_RNDIS_HOST=m",
         "CONFIG_NTFS3_FS=m",
         "CONFIG_MTD_NAND_NANDSIM=m",
+        "CONFIG_THERMAL=y",
+        "CONFIG_AIROHA_THERMAL=y",
+        "CONFIG_HWMON=y",
+        "CONFIG_THERMAL_HWMON=y",
         "CONFIG_DEBUG_INFO_NONE=y",
         "# CONFIG_CRYPTO_DEV_SAFEXCEL is not set",
     ]
@@ -271,6 +276,14 @@ def test_kernel_kconfig_invariants_and_patch_ordering(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="DEBUG_INFO_NONE"):
         _assert_kconfig_invariants(bad_debug)
 
+    bad_hwmon = tmp_path / "bad-hwmon.config"
+    bad_hwmon.write_text(
+        "\n".join(line for line in good_lines if not line.startswith("CONFIG_HWMON=")) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RuntimeError, match="CONFIG_HWMON"):
+        _assert_kconfig_invariants(bad_hwmon)
+
     src = tmp_path / "src"
     src.mkdir()
     (src / "order.txt").write_text("v0\n", encoding="utf-8")
@@ -292,6 +305,29 @@ def test_kernel_kconfig_invariants_and_patch_ordering(tmp_path: Path) -> None:
     )
     assert apply_patch_queue(src, patches) == 3
     assert (src / "order.txt").read_text(encoding="utf-8") == "v3\n"
+
+
+def test_unused_defconfig_disables_hwmon_and_sensors_pruning(tmp_path: Path) -> None:
+    cfg = tmp_path / "defconfig.config"
+    cfg.write_text(
+        "\n".join(
+            [
+                "CONFIG_HWMON=y",
+                "CONFIG_THERMAL_HWMON=y",
+                "CONFIG_SENSORS_ARM_SCMI=y",
+                "CONFIG_SENSORS_LM75=m",
+                "CONFIG_SENSORS_CUSTOM=m",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    disables = _unused_defconfig_disables(cfg, keep_symbols={"CONFIG_SENSORS_CUSTOM"})
+    assert "# CONFIG_HWMON is not set" not in disables
+    assert "# CONFIG_THERMAL_HWMON is not set" not in disables
+    assert "# CONFIG_SENSORS_ARM_SCMI is not set" in disables
+    assert "# CONFIG_SENSORS_LM75 is not set" in disables
+    assert "# CONFIG_SENSORS_CUSTOM is not set" not in disables
 
 
 def test_validate_dtb_against_built_artifacts() -> None:

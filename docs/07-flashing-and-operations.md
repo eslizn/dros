@@ -87,6 +87,34 @@ apt update && apt install -y tcpdump iperf3 wireguard-tools
 - 内核已预编 `CONFIG_WIREGUARD=m`、USB 网卡/4G-5G 手机共享备份 WAN 模块（`r8152`、`cdc_ether`、`cdc_ncm`、`rndis_host`）以及移动存储 `vfat`/`exfat`/`ntfs3` 模块，安装对应用户态工具即可直接使用。
 - `00-hold-kernel` 已将 `linux-image-*`、`airoha-pon-modules`、`airoha-mt76-modules`、`initramfs-overlay-ubi` 锁定为 `Pin-Priority: -1`，防止在线 `apt upgrade` 破坏与 `fit` 卷内内核的一致性。
 
+### 3.5 硬件温度与光模块监控
+内核已内建 `CONFIG_HWMON=y` 与 `CONFIG_THERMAL_HWMON=y`（并裁剪了与板型无关的 `defconfig` `CONFIG_SENSORS_*` 驱动），支持开箱读取各板载温度传感器：
+
+| 传感器来源 | 适用机型 | 读取方式 / 暴露节点 | 说明 |
+| --- | --- | --- | --- |
+| Airoha AN7581 SoC 主控（`cpu-thermal`） | 全部 3 款 | `/sys/class/thermal/thermal_zone0/temp` 与 `/sys/class/hwmon/hwmon*/temp1_input` | 已通过 `THERMAL_HWMON` 自动桥接到 `hwmon` |
+| Airoha AN7581 CPU Die（`cpu-die-thermal`） | 全部 3 款 | `/sys/class/thermal/thermal_zone1/temp` 与 `/sys/class/hwmon/hwmon*/temp1_input` | 已通过 `THERMAL_HWMON` 自动桥接到 `hwmon` |
+| MaxLinear GPY211C 2.5GbE PHY | `HG5382A`、`HG5585F-CT` | `/sys/class/hwmon/hwmon*/temp1_input` | `mxl-gpy` 内置 `hwmon`（自动选中 `CONFIG_POLYNOMIAL=y`） |
+| MediaTek MT7916D Wi-Fi 6 | `HG5585F-CT`、`HG5585F-CU` | `/sys/class/hwmon/hwmon*/{temp1_input,temp1_crit,temp1_max,throttle1}` | `mt7915e` 加载且射频初始化后注册 |
+| PON 光前端 / BOSA（DOM） | 全部 3 款 | `ponctl show` / `ponctl --device pon0 status` | 返回 `temperature_celsius` 及收发光功率 |
+
+零依赖直接读取（`sysfs` 温度单位为毫摄氏度，除以 `1000` 即为 `°C`）：
+```sh
+for d in /sys/class/hwmon/hwmon*; do
+  name=$(cat "$d/name" 2>/dev/null)
+  for t in "$d"/temp*_input; do
+    [ -r "$t" ] || continue
+    raw=$(cat "$t")
+    printf '%s (%s): %s.%03d C\n' "$name" "${t##*/}" "$((raw / 1000))" "$((raw % 1000))"
+  done
+done
+ponctl show
+```
+如需 `sensors` 汇总输出，可按需安装 Debian 官方包：
+```sh
+apt update && apt install -y lm-sensors && sensors
+```
+
 ---
 
 ## 4. 在线原子升级、即时回滚与出厂重置
