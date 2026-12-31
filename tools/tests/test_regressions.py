@@ -34,6 +34,57 @@ def test_pon_service_and_ini_config():
     assert "/etc/airoha-pon" not in unit
 
 
+def test_factory_reset_wipes_upper_and_clears_flag(tmp_path):
+    script = OVERLAY.read_text(encoding="utf-8").split("preserve_sysupgrade_paths()", 1)[1]
+    functions = "preserve_sysupgrade_paths()" + script.split("main() {")[0]
+    command = functions + "\nreconcile_upper_version rom ov"
+
+    rom_etc = tmp_path / "rom/etc"
+    ov = tmp_path / "ov"
+    upper = ov / "upper"
+    rom_etc.mkdir(parents=True)
+    (rom_etc / "image-id").write_text("v1-fresh\n", encoding="utf-8")
+
+    for rel, content in (
+        ("etc/pon/pon.conf", "[line.line0]\n"),
+        ("etc/shadow", "root:hash:0::::::\n"),
+        ("usr/bin/custom", "#!/bin/sh\n"),
+        ("var/backups/apt-manual.list", "tcpdump\n"),
+    ):
+        target = upper / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    (upper / ".base-image-id").write_text("v1-fresh\n", encoding="utf-8")
+
+    stale_stage = ov / ".migrate-stage"
+    stale_stage.mkdir(parents=True)
+    (stale_stage / "leftover").write_text("stale\n", encoding="utf-8")
+    (ov / ".factory-reset").write_text("", encoding="utf-8")
+
+    subprocess.run(["sh", "-eu", "-c", command], cwd=tmp_path, check=True)
+
+    assert sorted(p.name for p in upper.iterdir()) == [".base-image-id"]
+    assert (upper / ".base-image-id").read_text(encoding="utf-8").strip() == "v1-fresh"
+    assert (ov / "work").is_dir() and list((ov / "work").iterdir()) == []
+    assert not stale_stage.exists()
+    assert not (ov / ".factory-reset").exists()
+
+
+def test_router_buttons_service_and_feature_wiring():
+    pkg_dir = ROOT / "packages/router-buttons"
+    manifest = (pkg_dir / "package.yaml").read_text(encoding="utf-8")
+    unit = (pkg_dir / "systemd/router-buttons.service").read_text(encoding="utf-8")
+    feature = (ROOT / "features/router-core/feature.yaml").read_text(encoding="utf-8")
+
+    assert "name: router-buttons" in manifest
+    assert "/usr/bin" not in manifest and "/usr/sbin" not in manifest
+    assert "ConditionPathExistsGlob=/dev/input/event*" in unit
+    assert "ExecStart=/usr/libexec/router-buttond" in unit
+    assert "Restart=on-failure" in unit
+    assert "- router-buttons" in feature
+    assert "- router-buttons.service" in feature
+
+
 def test_migration_restarts(tmp_path):
     script = OVERLAY.read_text().split("preserve_sysupgrade_paths()", 1)[1]
     functions = "preserve_sysupgrade_paths()" + script.split("main() {")[0]

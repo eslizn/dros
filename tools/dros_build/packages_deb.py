@@ -209,11 +209,80 @@ def build_fit_ubi_upgrade_deb(repo_root: Path, out_dir: Path | None = None) -> P
     return build_script_deb(repo_root, "fit-ubi-upgrade", out_dir=out_dir)
 
 
+def build_router_buttons_deb(
+    repo_root: Path,
+    out_dir: Path | None = None,
+    *,
+    work_dir: Path | None = None,
+    source_dir: Path | None = None,
+    cc: str = DEFAULT_CC,
+    strip: str | None = DEFAULT_STRIP,
+) -> Path:
+    """Build pure-C11 router-buttons daemon and pack router-buttons .deb."""
+    pkg_dir = repo_root / "packages" / "router-buttons"
+    manifest = _load_package_manifest(pkg_dir)
+    name = str(manifest["name"])
+    version = str(manifest["version"])
+    arch = str(manifest["arch"])
+    depends = [str(d) for d in manifest.get("depends", [])]
+    description = str(manifest["description"])
+
+    src_origin = source_dir or pkg_dir
+    if not src_origin.is_dir():
+        raise FileNotFoundError(f"router-buttons source directory missing: {src_origin}")
+
+    build_base = work_dir or (repo_root / "build" / "userspace")
+    src_copy = build_base / "router-buttons"
+    stage_dir = build_base / f"stage-{name}"
+
+    for path in (src_copy, stage_dir):
+        if path.exists():
+            shutil.rmtree(path)
+    build_base.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(
+        src_origin,
+        src_copy,
+        ignore=shutil.ignore_patterns(".git", "build", "build-test"),
+    )
+
+    subprocess.run(["make", f"CC={cc}", "all"], cwd=src_copy, check=True)
+
+    daemon_bin = src_copy / "build" / "router-buttond"
+    if not daemon_bin.is_file():
+        raise FileNotFoundError(f"Expected compiled C binary not found: {daemon_bin}")
+
+    usr_libexec = stage_dir / "usr" / "libexec"
+    usr_libexec.mkdir(parents=True, exist_ok=True)
+    dest_daemon = usr_libexec / "router-buttond"
+    shutil.copy2(daemon_bin, dest_daemon)
+    os.chmod(dest_daemon, 0o755)
+
+    if strip:
+        strip_bin = shutil.which(strip)
+        if strip_bin:
+            subprocess.run([strip_bin, str(dest_daemon)], check=True)
+
+    conffiles = _install_manifest_files(pkg_dir, stage_dir, manifest)
+    _write_debian_metadata(
+        stage_dir,
+        name=name,
+        version=version,
+        arch=arch,
+        description=description,
+        depends=depends,
+        conffiles=conffiles,
+    )
+
+    final_out = out_dir or (repo_root / DEFAULT_OUT_DIR)
+    return _dpkg_deb_build(stage_dir, final_out / f"{name}_{version}_{arch}.deb")
+
+
 def build_userspace_packages(repo_root: Path, out_dir: Path | None = None) -> list[Path]:
-    """Build all 3 DROS userspace .deb packages into build/debs/userspace/."""
+    """Build all 4 DROS userspace .deb packages into build/debs/userspace/."""
     final_out = out_dir or (repo_root / DEFAULT_OUT_DIR)
     return [
         build_pon_userspace_deb(repo_root, out_dir=final_out),
+        build_router_buttons_deb(repo_root, out_dir=final_out),
         build_initramfs_overlay_ubi_deb(repo_root, out_dir=final_out),
         build_fit_ubi_upgrade_deb(repo_root, out_dir=final_out),
     ]

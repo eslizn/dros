@@ -14,7 +14,7 @@ fi
 set --
 while IFS= read -r pkg || [ -n "$pkg" ]; do
 	case "$pkg" in
-	""|"#"*|linux-image-*|linux-headers-*|airoha-*|fit-ubi-upgrade|initramfs-overlay-ubi) continue ;;
+	""|"#"*|linux-image-*|linux-headers-*|airoha-*|fit-ubi-upgrade|initramfs-overlay-ubi|pon-userspace|router-buttons) continue ;;
 	-*|*[!a-z0-9.+:-]*) printf 'Skipping invalid package: %s\n' "$pkg" >&2; continue ;;
 	esac
 	if [ -f /usr/lib/dros-base-packages ] && grep -Fxq "$pkg" /usr/lib/dros-base-packages; then

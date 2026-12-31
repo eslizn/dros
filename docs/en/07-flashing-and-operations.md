@@ -140,10 +140,16 @@ reboot
 ```
 > `--rollback` validates `fit.old` (board `compatible` and all four component digests), then atomically swaps `fit` and `fit.old` via `ubirename /dev/ubi0 fit fit.old fit.old fit` (running `--rollback` again toggles back).
 
-### 4.3 Reclaiming the `64 MiB` Reserve on Legacy Full-Disk Installs / Factory Reset
-If an older install filled 100% of `ubi0` with `rootfs_data` and `fit-sysupgrade` reports `insufficient free PEBs`:
-- **Option A (destructive reset)**: Back up all user data, then run `touch /run/overlay/.factory-reset && sync && reboot`. Once the reserve exists, retry the upgrade. A failed `fit-sysupgrade -n` no longer schedules a reset.
-- **Option B (keep config)**: Flash the new `.itb` directly through `uboot-an758x` Web Recovery (`http://192.168.0.1/`).
+### 4.3 Physical Reset Button Factory Reset & Reclaiming the `64 MiB` Reserve
+- **Hardware Reset Pinhole (while DROS is running, via `router-buttons.service`)**:
+  - **Hold `< 5s`**: The power LED (`*:power`) blinks slowly (`300ms` on / `300ms` off); releasing early cancels safely and restores steady-on with no reboot.
+  - **Hold `>= 5s`**: After verifying `/run/overlay` is mounted as `UBIFS`, the daemon creates and `fsync`s `.factory-reset` and switches the power LED to fast blink (`50ms` on / `50ms` off). **Release the button on fast blink** to reboot into a freshly flashed state (releasing before boot prevents holding `GPIO35` low into U-Boot HTTP recovery; a stuck button auto-reboots at `15s`).
+  - **Scope**: Wipes `rootfs_data` (`/etc`, `/root`, `/home`, and manually installed `apt` packages) while preserving `bl2`, `fip`, `ubootenv*`, `factory` (MAC / optical calibration / Wi-Fi EEPROM), and the current `fit` firmware volume. On legacy full-disk installs, the next boot also reclaims the `64 MiB` atomic-upgrade reserve.
+  - **Contrast with power-on recovery**: **Holding Reset while powering on** enters `uboot-an758x` Web Recovery (`http://192.168.0.1/`) for flashing `.itb` images; **holding Reset `>= 5s` while DROS is running** performs a factory reset.
+  - **`HG5585F` Wi-Fi button**: `KEY_RFKILL` is handled natively by kernel `CONFIG_RFKILL_INPUT=y` without needing a userspace hook.
+- **Reclaiming the `64 MiB` Reserve on Legacy Full-Disk Installs (manual / recovery fallback)**: If an older install filled 100% of `ubi0` with `rootfs_data` and `fit-sysupgrade` reports `insufficient free PEBs`:
+  - **Option A (destructive reset)**: Back up all user data, then run `touch /run/overlay/.factory-reset && sync && reboot` (or hold the physical Reset pinhole `>= 5s` until fast blink and release). Once the reserve exists, retry the upgrade. A failed `fit-sysupgrade -n` no longer schedules a reset.
+  - **Option B (keep config)**: Flash the new `.itb` directly through `uboot-an758x` Web Recovery (`http://192.168.0.1/`).
 
 ---
 

@@ -28,6 +28,7 @@ KNOWN_LOCAL_DROS_PACKAGES = frozenset(
         "airoha-pon-modules",
         "airoha-mt76-modules",
         "pon-userspace",
+        "router-buttons",
         "initramfs-overlay-ubi",
         "fit-ubi-upgrade",
     }

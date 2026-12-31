@@ -140,10 +140,16 @@ reboot
 ```
 > `--rollback` 会先读取并完整校验 `fit.old` 的板型与四个组件摘要，随后通过单次 `ubirename /dev/ubi0 fit fit.old fit.old fit` 原子互换 `fit` 与 `fit.old`（支持再次 `--rollback` 切回）。
 
-### 4.3 存量满盘设备回收 `64 MiB` 预留空间 / 恢复出厂设置
-若设备早先由旧版 U-Boot 或外部工具把 `rootfs_data` 占满 100% 空间导致 `fit-sysupgrade` 提示 `insufficient free PEBs`：
-- **方式 A（清空所有用户数据）**：先离机备份，再执行 `touch /run/overlay/.factory-reset && sync && reboot`，重启完成后重新升级。暂存空间不足时，`fit-sysupgrade -n` 不再安排重置。
-- **方式 B（不丢配置）**：通过 `uboot-an758x` Web 恢复页（`http://192.168.0.1/`）直接刷写新版 `.itb`。
+### 4.3 物理 Reset 键恢复出厂、回收 `64 MiB` 预留空间
+- **物理 Reset 孔恢复出厂（系统运行中，`router-buttons.service`）**：
+  - **按住 `< 5` 秒**：电源指示灯（`*:power`）变为慢闪（`300ms` 亮 / `300ms` 灭），期间松开即取消并恢复常亮，不重启；
+  - **按住 `>= 5` 秒**：守护进程校验 `/run/overlay` 为 `UBIFS` 后立即写入并 `fsync` `.factory-reset` 标志，电源灯切换为快闪（`50ms` 亮 / `50ms` 灭）；**看到快闪后松开 Reset 键**即可干净重启并回到刚刷完本系统的初始状态（松手后再重启可避免 `GPIO35` 持续拉低误入 U-Boot 恢复页；若持续卡住不松手，将在 `15` 秒自动重启）；
+  - **重置范围**：彻底清空 `rootfs_data`（`/etc`、`/root`、`/home` 及手动 `apt` 安装包），保留 `bl2`、`fip`、`ubootenv*`、`factory`（MAC / 光校 / Wi-Fi EEPROM）与当前 `fit` 固件卷；若原盘为旧版满盘布局，启动时还会自动回收 `64 MiB` 原子升级预留空间。
+  - **与开机恢复模式的区别**：**断电状态下按住 Reset 再通电**进入的是 `uboot-an758x` HTTP 刷机恢复页（`http://192.168.0.1/`），用于重刷 `.itb` 固件；**系统正常运行后长按 Reset `>= 5` 秒**才是恢复出厂设置。
+  - **`HG5585F` Wi-Fi 物理按键**：`KEY_RFKILL` 由内核 `CONFIG_RFKILL_INPUT=y` 原生接管，无需额外用户态守护进程。
+- **存量满盘设备回收 `64 MiB` 预留空间（命令行 / 恢复页备用）**：若设备早先由旧版 U-Boot 或外部工具把 `rootfs_data` 占满 100% 空间导致 `fit-sysupgrade` 提示 `insufficient free PEBs`：
+  - **方式 A（清空所有用户数据）**：先离机备份，再执行 `touch /run/overlay/.factory-reset && sync && reboot`（或直接长按机身 Reset 孔 `>= 5` 秒至快闪后松开），重启完成后重新升级。暂存空间不足时，`fit-sysupgrade -n` 不再安排重置。
+  - **方式 B（不丢配置）**：通过 `uboot-an758x` Web 恢复页（`http://192.168.0.1/`）直接刷写新版 `.itb`。
 
 ---
 

@@ -1,0 +1,13 @@
+[Unit]
+Description=Router Hardware Reset Button & Power LED Monitor
+After=local-fs.target systemd-udev-trigger.service
+ConditionPathExistsGlob=/dev/input/event*
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/router-buttond
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

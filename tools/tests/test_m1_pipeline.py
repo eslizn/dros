@@ -251,6 +251,10 @@ def test_kernel_kconfig_invariants_and_patch_ordering(tmp_path: Path) -> None:
         "CONFIG_AIROHA_THERMAL=y",
         "CONFIG_HWMON=y",
         "CONFIG_THERMAL_HWMON=y",
+        "CONFIG_INPUT_EVDEV=y",
+        "CONFIG_KEYBOARD_GPIO=y",
+        "CONFIG_LEDS_GPIO=y",
+        "CONFIG_LEDS_TRIGGER_TIMER=y",
         "CONFIG_DEBUG_INFO_NONE=y",
         "# CONFIG_CRYPTO_DEV_SAFEXCEL is not set",
     ]
@@ -388,6 +392,7 @@ def test_rootfs_package_selection_and_hooks(tmp_path: Path) -> None:
         arch="all",
     )
     _make_fake_deb(u_debs / "pon-userspace.deb", "pon-userspace")
+    _make_fake_deb(u_debs / "router-buttons.deb", "router-buttons")
     _make_fake_deb(u_debs / "initramfs-overlay-ubi.deb", "initramfs-overlay-ubi", arch="all")
     _make_fake_deb(u_debs / "fit-ubi-upgrade.deb", "fit-ubi-upgrade", arch="all")
 
@@ -401,6 +406,7 @@ def test_rootfs_package_selection_and_hooks(tmp_path: Path) -> None:
     )
     assert krel == "6.18.67-dros-an7581"
     local_wired_names = {p.name for p in local_wired}
+    assert "router-buttons.deb" in local_wired_names
     assert "airoha-en7581-npu-firmware.deb" in local_wired_names
     assert "airoha-en7581-mt7916-npu-firmware.deb" not in local_wired_names
     assert "airoha-mt76-modules.deb" not in local_wired_names
@@ -417,6 +423,7 @@ def test_rootfs_package_selection_and_hooks(tmp_path: Path) -> None:
         include_sudo=True,
     )
     local_wifi_names = {p.name for p in local_wifi}
+    assert "router-buttons.deb" in local_wifi_names
     assert "airoha-en7581-mt7916-npu-firmware.deb" in local_wifi_names
     assert "airoha-en7581-npu-firmware.deb" not in local_wifi_names
     assert "airoha-mt76-modules.deb" in local_wifi_names
@@ -437,6 +444,7 @@ def test_rootfs_package_selection_and_hooks(tmp_path: Path) -> None:
         ssh_authorized_keys="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest user@host",
     )
     assert cust_wifi.index("dpkg -i /tmp/dros-debs/*.deb") < cust_wifi.index("00-hold-kernel")
+    assert "router-buttons.service" in cust_wifi
     assert "mt7916_wa.bin" in cust_wifi
     assert "PasswordAuthentication no" in cust_wifi
 
@@ -960,6 +968,42 @@ def test_build_pon_userspace_deb_with_host_gcc(tmp_path: Path) -> None:
         assert expected in contents
     assert "airoha-pond" not in contents
     assert "/etc/airoha-pon" not in contents
+
+
+def test_build_router_buttons_deb_with_host_gcc(tmp_path: Path) -> None:
+    import shutil
+
+    from dros_build.packages_deb import build_router_buttons_deb
+
+    if not shutil.which("gcc") or not shutil.which("make"):
+        pytest.skip("requires host gcc and make")
+
+    out_deb = build_router_buttons_deb(
+        REPO_ROOT,
+        out_dir=tmp_path / "debs",
+        work_dir=tmp_path / "work",
+        cc="gcc",
+        strip="strip" if shutil.which("strip") else None,
+    )
+    assert out_deb.is_file()
+    pkg = subprocess.run(
+        ["dpkg-deb", "-f", str(out_deb), "Package"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    assert pkg == "router-buttons"
+
+    contents = subprocess.run(
+        ["dpkg-deb", "-c", str(out_deb)],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert "./usr/libexec/router-buttond" in contents
+    assert "./lib/systemd/system/router-buttons.service" in contents
+    assert "./usr/bin/" not in contents
+    assert "./usr/sbin/" not in contents
 
 
 def test_build_npu_firmware_debs_reads_internalized_blobs_and_verifies_sha(

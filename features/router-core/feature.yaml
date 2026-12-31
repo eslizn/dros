@@ -8,9 +8,11 @@ packages:
   - dnsmasq-base
   - initramfs-overlay-ubi
   - fit-ubi-upgrade
+  - router-buttons
 enable_services:
   - dnsmasq.service
   - networkd-resolvconf.service
   - networkd-resolvconf.path
+  - router-buttons.service
 rootfs_dir: rootfs
 kconfig: []

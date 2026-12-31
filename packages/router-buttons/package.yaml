@@ -1,0 +1,11 @@
+apiVersion: dros.io/v1alpha1
+kind: Package
+name: router-buttons
+version: "0.1.0-1"
+arch: arm64
+depends: []
+description: "Lightweight pure-C11 evdev daemon for physical router reset button (KEY_RESTART) and power LED feedback."
+install:
+  - src: systemd/router-buttons.service
+    dest: /lib/systemd/system/router-buttons.service
+    mode: "0644"

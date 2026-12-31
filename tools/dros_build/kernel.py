@@ -287,6 +287,10 @@ def _assert_kconfig_invariants(config_path: Path) -> None:
         "CONFIG_AIROHA_THERMAL",
         "CONFIG_HWMON",
         "CONFIG_THERMAL_HWMON",
+        "CONFIG_INPUT_EVDEV",
+        "CONFIG_KEYBOARD_GPIO",
+        "CONFIG_LEDS_GPIO",
+        "CONFIG_LEDS_TRIGGER_TIMER",
     )
     missing = [sym for sym in required_symbols if cfg.get(sym) not in ("y", "m")]
     if missing:
