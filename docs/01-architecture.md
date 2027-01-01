@@ -50,7 +50,7 @@ DROS（Debian-based Router Operating System，基于 Debian 的路由器操作�
 
 ## 3. 启动链路：标准 Debian `initramfs-tools` + 主线 `ubiblock`
 
-`uboot-an758x` 的 Web 恢复实现（`net/lwip/httpd.c`）将上传的单个 `.itb` 文件先写入 UBI `fit.new` 卷，再原子重命名为 `fit` 卷，并在开机时执行 `ubi read $loadaddr fit && bootm $loadaddr`，同时自动确保 `rootfs_data` 动态卷存在（首次创建时会占满全部剩余空间）。
+`uboot-an758x` 的 Web 恢复实现（`net/lwip/httpd.c`）在写入临时卷 `fit.new` 前会先删除既有 `rootfs_data`（清空用户数据），校验通过后重命名为 `fit` 卷，并在开机时执行 `ubi read $loadaddr fit && bootm $loadaddr`，同时自动确保 `rootfs_data` 动态卷存在（首次创建时会占满全部剩余空间）。
 
 DROS 完全复用该契约，同时以标准 Debian `initramfs-tools` 取代 OpenWrt 定制的早期 `fitblk` 内核挂载：
 

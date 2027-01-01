@@ -51,7 +51,7 @@ To scale cleanly from `Airoha AN7581` to future platforms such as `AN7583`, `Rea
 
 ## 3. Boot Chain: Standard Debian `initramfs-tools` + Mainline `ubiblock`
 
-`uboot-an758x` Web Recovery (`net/lwip/httpd.c`) writes an uploaded `.itb` to a staging `fit.new` UBI volume, atomically renames it to `fit`, executes `ubi read $loadaddr fit && bootm $loadaddr` on boot, and ensures a dynamic `rootfs_data` volume exists (consuming all remaining free space on initial creation).
+`uboot-an758x` Web Recovery (`net/lwip/httpd.c`) removes any existing `rootfs_data` (wiping user data) before staging an uploaded `.itb` into `fit.new` and renaming it to `fit`, executes `ubi read $loadaddr fit && bootm $loadaddr` on boot, and ensures a dynamic `rootfs_data` volume exists (consuming all remaining free space on initial creation).
 
 DROS reuses this contract verbatim while replacing OpenWrt's out-of-tree `fitblk` driver with standard Debian `initramfs-tools`:
 

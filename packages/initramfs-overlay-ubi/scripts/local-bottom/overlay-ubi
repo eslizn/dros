@@ -32,6 +32,21 @@ find_ubi_vol_id() {
 	return 1
 }
 
+wait_for_ubi_vol() {
+	wfuv_target="$1"
+	wfuv_tries="${2:-10}"
+	wfuv_i=0
+	while [ "$wfuv_i" -lt "$wfuv_tries" ]; do
+		if find_ubi_vol_id "$wfuv_target" >/dev/null 2>&1; then
+			return 0
+		fi
+		settle_udev
+		sleep 1
+		wfuv_i=$((wfuv_i + 1))
+	done
+	return 1
+}
+
 get_cmdline_param() {
 	gcp_key="$1"
 	[ -r /proc/cmdline ] || return 1
@@ -473,6 +488,8 @@ main() {
 		nandsim_fit="$(get_cmdline_param dros.nandsim_fit || true)"
 		if [ -n "$nandsim_fit" ]; then
 			setup_nandsim_fit "$nandsim_fit"
+		else
+			wait_for_ubi_vol fit 10 || true
 		fi
 	fi
 

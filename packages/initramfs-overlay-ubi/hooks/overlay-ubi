@@ -39,6 +39,17 @@ for mod in ubi ubifs squashfs overlay loop nandsim; do
 	manual_add_modules "$mod" || true
 done
 
+# Built-in CONFIG_NET_AIROHA_NPU=y probes before switch_root; embed EN7581 NPU blobs
+# (~50 KiB compressed) so NPU/PPE initializes immediately without deferred-probe races.
+for fw in /lib/firmware/airoha/en7581_*npu*.bin; do
+	[ -f "$fw" ] || continue
+	rc=0
+	copy_file firmware "$fw" || rc=$?
+	if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
+		exit "$rc"
+	fi
+done
+
 if [ -n "${DESTDIR:-}" ]; then
 	rm -f "${DESTDIR}/usr/lib/udev/hwdb.bin" "${DESTDIR}/lib/udev/hwdb.bin"
 	mkdir -p "${DESTDIR}/conf/conf.d"

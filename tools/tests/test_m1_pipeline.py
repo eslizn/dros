@@ -504,6 +504,13 @@ def test_pack_fit_image_alignment_and_gates(tmp_path: Path) -> None:
             text=True,
         ).stdout.strip()
         assert int(load, 16) == int(expected_load, 16)
+        loadables = subprocess.run(
+            ["fdtget", str(out_itb), "/configurations/config-1", "loadables"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        assert loadables == "rootfs"
 
     oversized_kernel = tmp_path / "Image-huge"
     oversized_kernel.write_bytes(b"\x00" * (37 * MIB))
@@ -601,10 +608,13 @@ def test_overlay_hook_strips_hwdb_and_copies_ubirmvol() -> None:
     assert "udevadm" in hook
     assert 'rm -f "${DESTDIR}/sbin/${tool}" "${DESTDIR}/usr/sbin/${tool}"' in hook
     assert "hwdb.bin" in hook
+    assert "en7581_*npu*.bin" in hook
+    assert "copy_file firmware" in hook
 
     overlay_script = (
         REPO_ROOT / "packages/initramfs-overlay-ubi/scripts/local-bottom/overlay-ubi"
     ).read_text(encoding="utf-8")
+    assert "wait_for_ubi_vol()" in overlay_script
     assert "ubi_has_staging_reserve()" in overlay_script
     assert "ubirmvol /dev/ubi0 -N rootfs_data" in overlay_script
     assert "overlay_dir_is_empty()" in overlay_script

@@ -120,6 +120,7 @@ def test_render_its_uses_board_loadaddr_and_nodes() -> None:
         assert "fdt-1" in text
         assert "ramdisk-1" in text
         assert "rootfs {" in text
+        assert 'loadables = "rootfs";' in text
         assert f"load = <{addr}>;" in text
         assert f"entry = <{addr}>;" in text
 

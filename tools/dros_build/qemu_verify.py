@@ -261,6 +261,7 @@ def _build_v2_itb(source_itb: Path, stage_dir: Path, v2_image_id: str) -> Path:
 \t\t\tkernel = "kernel-1";
 \t\t\tfdt = "fdt-1";
 \t\t\tramdisk = "ramdisk-1";
+\t\t\tloadables = "rootfs";
 \t\t}};
 \t}};
 }};

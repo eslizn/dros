@@ -125,7 +125,7 @@ fit-sysupgrade /tmp/dros-trixie-6.18-fiberhome_hg5382a.itb
 reboot
 ```
 - Before flashing, validates the `<= 58 MiB` ceiling, board `compatible`, all four component ranges and checksums, then compares staged bytes with the source before swapping (checksums are not signatures; use trusted images only).
-- Saves manually installed packages minus the image baseline to `/var/backups/apt-manual.list` (and if upgraded directly via U-Boot Web Recovery, `overlay-ubi` synthesizes `/var/backups/apt-manual.list` from `dpkg/status` before purging the stale upper layer).
+- Saves manually installed packages minus the image baseline to `/var/backups/apt-manual.list` (and if upgraded externally via `ubiupdatevol` while keeping `rootfs_data`, `overlay-ubi` synthesizes `/var/backups/apt-manual.list` from `dpkg/status` before purging the stale upper layer).
 - Stages the new image into `fit.new`, settles `udev`, and runs **`ubirename /dev/ubi0 fit fit.old fit.new fit`** atomically (no `ubiblock` `-EBUSY`).
 - On the next boot, `overlay-ubi` detects the new `/etc/image-id`, preserves `/etc`, `/root`, `/home`, and `/etc/sysupgrade.conf` entries, and purges stale `/usr`, `/lib`, and `/var/lib/dpkg` layers. Reinstall prior third-party packages anytime with:
   ```sh
@@ -149,7 +149,7 @@ reboot
   - **`HG5585F` Wi-Fi button**: `KEY_RFKILL` is handled natively by kernel `CONFIG_RFKILL_INPUT=y` without needing a userspace hook.
 - **Reclaiming the `64 MiB` Reserve on Legacy Full-Disk Installs (manual / recovery fallback)**: If an older install filled 100% of `ubi0` with `rootfs_data` and `fit-sysupgrade` reports `insufficient free PEBs`:
   - **Option A (destructive reset)**: Back up all user data, then run `touch /run/overlay/.factory-reset && sync && reboot` (or hold the physical Reset pinhole `>= 5s` until fast blink and release). Once the reserve exists, retry the upgrade. A failed `fit-sysupgrade -n` no longer schedules a reset.
-  - **Option B (keep config)**: Flash the new `.itb` directly through `uboot-an758x` Web Recovery (`http://192.168.0.1/`).
+  - **Option B (destructive Web Recovery reflash)**: `uboot-an758x` Web Recovery (`http://192.168.0.1/`) removes `rootfs_data` before staging `fit.new` (**wiping all user config and data**), so back up `/etc`, `/root`, and `/home` off-device first. Routine config-preserving upgrades must use in-OS `fit-sysupgrade`.
 
 ---
 

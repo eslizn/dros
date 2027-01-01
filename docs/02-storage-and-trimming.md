@@ -19,7 +19,7 @@
     └── [unallocated LEBs] (~64 MiB 预留)           --> 供活体 fit-sysupgrade 暂存 fit.new 并原子切换
 ```
 
-> **提示**：`uboot-an758x` Web 恢复刷机时，上传的新固件会先写入临时卷 `fit.new`，校验通过后原子重命名为 `fit`；系统内 `fit-sysupgrade` 同样使用预留的 `64 MiB` 未分配空间暂存 `fit.new`，经 `ubirename /dev/ubi0 fit fit.old fit.new fit` 原子切换，绝不触碰 `bl2`、`fip`、`ubootenv*`、`factory`。首启检测到 U-Boot 创建的空白满盘 `rootfs_data` 时，DROS `initramfs` 会自动缩容以腾出该 `64 MiB` 预留空间。
+> **提示**：`uboot-an758x` Web 恢复刷机在写入临时卷 `fit.new` 前会先删除 `rootfs_data`（**会清空用户数据**），校验通过后再重命名为 `fit`；系统内 `fit-sysupgrade` 则利用预留的 `64 MiB` 未分配空间暂存 `fit.new`，经 `ubirename /dev/ubi0 fit fit.old fit.new fit` 原子切换并保留 `rootfs_data`，两者均不触碰 `bl2`、`fip`、`ubootenv*`、`factory`。首启检测到 U-Boot 创建的空白满盘 `rootfs_data` 时，DROS `initramfs` 会自动缩容以腾出该 `64 MiB` 预留空间。
 
 ---
 

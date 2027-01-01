@@ -125,7 +125,7 @@ fit-sysupgrade /tmp/dros-trixie-6.18-fiberhome_hg5382a.itb
 reboot
 ```
 - 写入前检查 `<= 58 MiB` 上限、板型 `compatible`、四个组件的范围和摘要，切换前对暂存卷做完整回读校验（摘要不等于发行者签名，仅使用可信镜像）。
-- 将手动安装清单扣除镜像基线后保存至 `/var/backups/apt-manual.list`（即便通过 U-Boot Web 恢复页跨版本刷机，`overlay-ubi` 也会在清理旧上层前从 `dpkg/status` 自动提取手动安装的包列表）。
+- 将手动安装清单扣除镜像基线后保存至 `/var/backups/apt-manual.list`（即便通过保留 `rootfs_data` 的外部 `ubiupdatevol` 方式跨版本刷机，`overlay-ubi` 也会在清理旧上层前从 `dpkg/status` 自动提取手动安装的包列表）。
 - 通过临时卷 `fit.new` 写入并在 `udevadm settle` 后执行 **`ubirename /dev/ubi0 fit fit.old fit.new fit`**，卷名切换为原子操作，并重试处理 `ubiblock` `-EBUSY`；
 - 下次开机 `overlay-ubi` 检测到 `/etc/image-id` 变更后，自动保留 `/etc`、`/root`、`/home` 与 `/etc/sysupgrade.conf` 白名单路径，并清理旧 `upperdir` 的 `/usr`、`/lib`、`/var/lib/dpkg` 防止版本撕裂。如需恢复此前手动安装的软件包：
   ```sh
@@ -149,7 +149,7 @@ reboot
   - **`HG5585F` Wi-Fi 物理按键**：`KEY_RFKILL` 由内核 `CONFIG_RFKILL_INPUT=y` 原生接管，无需额外用户态守护进程。
 - **存量满盘设备回收 `64 MiB` 预留空间（命令行 / 恢复页备用）**：若设备早先由旧版 U-Boot 或外部工具把 `rootfs_data` 占满 100% 空间导致 `fit-sysupgrade` 提示 `insufficient free PEBs`：
   - **方式 A（清空所有用户数据）**：先离机备份，再执行 `touch /run/overlay/.factory-reset && sync && reboot`（或直接长按机身 Reset 孔 `>= 5` 秒至快闪后松开），重启完成后重新升级。暂存空间不足时，`fit-sysupgrade -n` 不再安排重置。
-  - **方式 B（不丢配置）**：通过 `uboot-an758x` Web 恢复页（`http://192.168.0.1/`）直接刷写新版 `.itb`。
+  - **方式 B（清空用户数据并重刷）**：`uboot-an758x` Web 恢复页（`http://192.168.0.1/`）在写入 `fit.new` 前会先删除 `rootfs_data`（**会清空所有用户配置与数据**），请务必先离机备份 `/etc`、`/root`、`/home`；常规保留配置的升级必须使用系统内 `fit-sysupgrade`。
 
 ---
 

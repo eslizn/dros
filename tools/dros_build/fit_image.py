@@ -149,6 +149,7 @@ def render_its(
 \t\t\tkernel = "kernel-1";
 \t\t\tfdt = "fdt-1";
 \t\t\tramdisk = "ramdisk-1";
+\t\t\tloadables = "rootfs";
 \t\t}};
 \t}};
 }};
@@ -270,6 +271,16 @@ def pack_fit_image(
     if rootfs_size <= 0 or rootfs_size % FIT_ALIGN_BYTES != 0:
         raise ValueError(
             f"FIT /images/rootfs data-size {rootfs_size} is not {FIT_ALIGN_BYTES}-byte aligned"
+        )
+    loadables_res = subprocess.run(
+        ["fdtget", str(resolved_out), "/configurations/config-1", "loadables"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    if "rootfs" not in loadables_res.stdout.strip().split():
+        raise ValueError(
+            "FIT /configurations/config-1 loadables must include 'rootfs' for uboot-an758x"
         )
 
     fit_bytes = resolved_out.stat().st_size

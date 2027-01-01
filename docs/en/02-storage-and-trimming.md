@@ -19,7 +19,7 @@ All three Phase 1 boards (`HG5382A`, `HG5585F-CT`, `HG5585F-CU`) use **256 MiB 8
     └── [unallocated LEBs] (~64 MiB reserved)      --> Staging space for live atomic fit-sysupgrade (fit.new)
 ```
 
-> **Note**: Both `uboot-an758x` Web Recovery and in-OS `fit-sysupgrade` stage the new firmware in `fit.new` and atomically rename it to `fit` (`ubirename /dev/ubi0 fit fit.old fit.new fit`), never touching `bl2`, `fip`, `ubootenv*`, or `factory`. On first boot over an empty full-disk `rootfs_data` created by U-Boot, DROS's `initramfs` automatically shrinks and recreates it to keep the `64 MiB` reserve.
+> **Note**: `uboot-an758x` Web Recovery deletes `rootfs_data` (**wiping user data**) before staging `fit.new` and renaming it to `fit`; in-OS `fit-sysupgrade` preserves `rootfs_data` by staging `fit.new` in the `64 MiB` unallocated reserve and running `ubirename /dev/ubi0 fit fit.old fit.new fit`. Neither touches `bl2`, `fip`, `ubootenv*`, or `factory`. On first boot over an empty full-disk `rootfs_data` created by U-Boot, DROS's `initramfs` automatically shrinks and recreates it to keep the `64 MiB` reserve.
 
 ---
 
