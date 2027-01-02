@@ -33,7 +33,7 @@ def _write_fake_matrix_artifacts(
     plan = build_matrix_plan(REPO_ROOT)
     images_dir = base_dir / "images"
     for job in plan["image_jobs"]:
-        # Simulate nested actions/download-artifact@v4 directory layout.
+        # Simulate nested actions/download-artifact@v8 directory layout.
         art_dir = (
             images_dir
             / f"dros-release-image-{job['board']}-{job['suite']}-{job['kernel_stream']}"

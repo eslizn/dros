@@ -528,8 +528,17 @@ def test_pack_fit_image_alignment_and_gates(tmp_path: Path) -> None:
 
 
 def test_workflow_yaml_syntax_and_no_invalid_inputs_expressions() -> None:
+    import re
+
     import yaml
 
+    min_node24_major = {
+        "actions/checkout": 5,
+        "actions/setup-python": 6,
+        "actions/cache": 5,
+        "actions/upload-artifact": 6,
+        "actions/download-artifact": 7,
+    }
     wf_dir = REPO_ROOT / ".github" / "workflows"
     files = sorted(wf_dir.glob("*.yml"))
     assert files, "No workflow YAML files found"
@@ -542,6 +551,19 @@ def test_workflow_yaml_syntax_and_no_invalid_inputs_expressions() -> None:
             assert "github.event.inputs." in cond or "inputs." not in cond, (
                 f"{wf.name}:{job_name} uses invalid job-level inputs.* expression: {cond}"
             )
+            for step in job.get("steps") or []:
+                uses = str(step.get("uses", ""))
+                if "@" not in uses:
+                    continue
+                action, ref = uses.rsplit("@", 1)
+                if action in min_node24_major:
+                    m = re.fullmatch(r"v(\d+)(?:\.\d+)*", ref)
+                    assert m is not None, f"{wf.name}:{job_name} unexpected ref for {uses}"
+                    major = int(m.group(1))
+                    required = min_node24_major[action]
+                    assert major >= required, (
+                        f"{wf.name}:{job_name} uses {uses} (< v{required}, not native Node 24)"
+                    )
 
 
 def test_verify_qemu_cli_parsing_and_dispatch(

@@ -23,9 +23,9 @@ jobs:
       kernel_jobs: ${{ steps.matrix.outputs.kernel_jobs }}
       image_jobs: ${{ steps.matrix.outputs.image_jobs }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -75,9 +75,9 @@ jobs:
       matrix:
         include: ${{ fromJson(needs.validate.outputs.kernel_jobs) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -108,7 +108,7 @@ jobs:
           python3 -m pip install "PyYAML>=6.0"
 
       - name: Cache locked upstream sources
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: build/sources
           key: dros-sources-${{ hashFiles('upstreams.lock.yaml') }}
@@ -153,7 +153,7 @@ jobs:
         run: PYTHONPATH=tools python3 -m dros_build build packages --out-dir build/debs/userspace
 
       - name: Upload kernel and userspace package artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dros-kernel-${{ steps.meta.outputs.artifact_id }}
           path: |
@@ -173,9 +173,9 @@ jobs:
       matrix:
         include: ${{ fromJson(needs.validate.outputs.image_jobs) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -188,7 +188,7 @@ jobs:
           printf 'artifact_id=%s\n' "${TARGET//\//-}-${KERNEL_STREAM}" >> "$GITHUB_OUTPUT"
 
       - name: Download kernel and package artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: dros-kernel-${{ steps.meta.outputs.artifact_id }}
           path: build
@@ -228,7 +228,7 @@ jobs:
             --kernel build/kernel/artifacts/Image
 
       - name: Upload FIT image artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dros-image-${{ matrix.board }}-${{ matrix.suite }}-${{ matrix.kernel_stream }}
           path: out/*.itb
