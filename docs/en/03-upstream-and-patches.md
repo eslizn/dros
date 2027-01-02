@@ -7,18 +7,18 @@
 DROS defines its build matrix as **`Kernel Stream × Debian Suite × Board`**, leveraging Linux ABI stability to share compiled kernel artifacts across Debian releases:
 
 ```text
-                        Debian 13 (trixie)              Debian 12 (bookworm)
-                    +-------------------------------+-------------------------------+
-Linux 6.18 LTS      | [Tier-1 Enabled]              | [Tier-1 Enabled]              |
-(linux-6.18.y)      | Reuses the same 6.18 .deb     | Reuses the same 6.18 .deb     |
-                    +-------------------------------+-------------------------------+
-Next Annual LTS     | [Tier-2 Slot: enabled=false]  | [Tier-2 Slot: enabled=false]  |
-(e.g. linux-7.x.y)  | Enable once released upstream | Reuses the same next-lts .deb |
-                    +-------------------------------+-------------------------------+
+                        Debian 12 (bookworm)
+                    +-------------------------------+
+Linux 6.18 LTS      | [Tier-1 Enabled]              |
+(linux-6.18.y)      | Reuses the same 6.18 .deb     |
+                    +-------------------------------+
+Next Annual LTS     | [Tier-2 Slot: enabled=false]  |
+(e.g. linux-7.x.y)  | Enable once released upstream |
+                    +-------------------------------+
 ```
 
-- **Build deduplication**: Today, `6.18` × (`trixie`, `bookworm`) × 3 boards yields **6 firmware images** from just **1** `airoha/an7581 @ 6.18` kernel and out-of-tree driver build. Enabling `next-lts` later builds 12 images from just 2 kernel jobs.
-- **Why not backport to Linux 6.12 LTS?** Core AN7581 subsystems (`airoha_npu`, `airoha_ppe` hardware flow offload, `pcs-airoha`, `en7581-nfc` parallel NAND, `an7581-usb-phy`, `an7581-pcm`) landed in `6.15–6.18+`, and `openwrt/mt76` (+ AN7581 NPU/WED patches) relies on newer `mac80211`/`page_pool` APIs. Reverse-backporting tens of thousands of lines to `6.12` carries high risk for little benefit, while both Bookworm and Trixie userlands run cleanly on 6.18+. DROS therefore keeps a **multi-kernel architecture** focused **forward** (`6.18 LTS` + `next-lts` slot).
+- **Build deduplication**: Today, `6.18` × `bookworm` × 3 boards yields **3 firmware images** from just **1** `airoha/an7581 @ 6.18` kernel and out-of-tree driver build. Enabling `next-lts` later builds 6 images from just 2 kernel jobs.
+- **Why not backport to Linux 6.12 LTS?** Core AN7581 subsystems (`airoha_npu`, `airoha_ppe` hardware flow offload, `pcs-airoha`, `en7581-nfc` parallel NAND, `an7581-usb-phy`, `an7581-pcm`) landed in `6.15–6.18+`, and `openwrt/mt76` (+ AN7581 NPU/WED patches) relies on newer `mac80211`/`page_pool` APIs. Reverse-backporting tens of thousands of lines to `6.12` carries high risk for little benefit, while Debian 12 (`bookworm`) userland runs cleanly on 6.18+. DROS therefore keeps a **multi-kernel architecture** focused **forward** (`6.18 LTS` + `next-lts` slot).
 
 ---
 

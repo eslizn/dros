@@ -40,7 +40,7 @@
 ## 3. 首日接入与核心配置（原生 Debian FHS）
 
 ### 3.1 登录与默认网络
-- `br-lan` 默认地址为 **`192.168.1.1/24`**，由 `systemd-networkd` 提供内置 DHCPv4 与 IPv6 RA 服务，并由 `dnsmasq.service`（`dnsmasq-base`）在 `br-lan` / `lo` 的 53 端口提供 DNS 缓存与转发（上游 DNS 随 PPPoE `usepeerdns` 或 `systemd-networkd` `networkd-resolvconf` 自动同步，也可在 `/etc/dnsmasq.d/*.conf` 自定义）。
+- `br-lan` 默认地址为 **`192.168.1.1/24`**，由 `systemd-networkd` 提供内置 DHCPv4、IPv6 RA 与 **DHCPv6 前缀委派（`DHCPPrefixDelegation=yes`）**，并由 `dnsmasq.service`（`dnsmasq-base`）在 `br-lan` / `lo` 的 53 端口提供 DNS 缓存与转发（上游 DNS 随 PPPoE `usepeerdns` 或 `systemd-networkd` `networkd-resolvconf` 自动同步，PPPoE 在线期间自动避让防误清，断线后自动恢复；也可在 `/etc/dnsmasq.d/*.conf` 自定义）。
 - **SSH 登录**：
   - 构建时若设置了环境变量 `SSH_AUTHORIZED_KEYS`：使用对应私钥登录 `root@192.168.1.1`（密码登录已禁用）；
   - 未注入公钥时，使用隔离网线直连，执行 `ssh -tt root@192.168.1.1`，初始密码为空，首次登录强制改密，改完后重新连接。仅允许 `192.168.1.0/24` 客户端向 `192.168.1.1` 空密码首登。**同一 LAN 上其他人也可能抢先接管设备。** 从旧版升级会停用 admin，采用新镜像 root 凭据，SSH 主机密钥在设备首次启动时生成。
@@ -63,9 +63,27 @@
    ```
    > 亦可通过兼容软链 `pondctl status --line line0` / `pondctl datapath --line line0` / `pondctl events --line line0 --after 0` 查询守护进程 IPC 状态。
 
-### 3.3 上网 VLAN、PPPoE、Wi-Fi 6 AP 与硬件卸载
-- **VLAN 子接口**（如常见宽带 VLAN 41）：在 `/etc/systemd/network/` 下新增 `30-pon0.41.netdev` 与 `31-pon0.41.network`（绑定 `pon0`），执行 `networkctl reload`。
-- **PPPoE**：按标准 Debian `ppp` 方式在 `/etc/ppp/peers/provider`（建议保留 `usepeerdns`）与 `/etc/ppp/chap-secrets` 配置宽带账号密码，使用 `pon provider` / `poff` 或启用 `ppp@provider.service`。
+### 3.3 上网 VLAN、PPPoE / IPoE、IPv6-PD、Wi-Fi 6 AP 与硬件卸载
+> 镜像已预置 `ppp@.service`（`pon-core` 下附带 `After=pond@line0.service` drop-in）、`/etc/ppp/peers/provider.example`、`30-ppp-ipv6.network`（在 `ppp*` 启用 `+ipv6` 时自动申请 RA 默认路由与 DHCPv6-PD 前缀并下发给 `br-lan`）以及 `pon0` VLAN 示例模板。
+
+- **VLAN + PPPoE 拨号**（以常见上网 VLAN `41` 为例；若为 untagged 直通则跳过 VLAN 拷贝并将 `nic-pon0.41` 改为 `nic-pon0`）：
+  ```sh
+  mkdir -p /etc/systemd/network/20-pon0.network.d
+  cp /etc/systemd/network/20-pon0-vlan.conf.example /etc/systemd/network/20-pon0.network.d/vlan.conf
+  cp /etc/systemd/network/30-pon0.41.netdev.example /etc/systemd/network/30-pon0.41.netdev
+  cp /etc/systemd/network/31-pon0.41.network.example /etc/systemd/network/31-pon0.41.network
+  # 如运营商 VLAN 不是 41，同步修改上述三个文件中的接口名与 Id
+  networkctl reload
+
+  cp /etc/ppp/peers/provider.example /etc/ppp/peers/provider
+  chmod 0640 /etc/ppp/peers/provider
+  # 将 nic-wan 改为 nic-pon0.41，并填写宽带账号（保留 noauth、usepeerdns 与 +ipv6）
+  # 在 /etc/ppp/chap-secrets 与 /etc/ppp/pap-secrets 中写入："宽带账号" * "宽带密码" *
+  systemctl enable --now ppp@provider.service
+  ```
+- **IPoE / 动态 DHCP**：
+  - 带 VLAN：按上一步拷贝三个 VLAN 示例文件后，取消 `31-pon0.41.network` 中 `DHCP=yes`、`IPv6AcceptRA=yes` 及 `[DHCPv6]` / `[IPv6AcceptRA]` 段的注释，执行 `networkctl reload`。
+  - Untagged 直通：在 `/etc/systemd/network/20-pon0.network.d/dhcp.conf` 中添加 `[Network]` `DHCP=yes`、`IPv6AcceptRA=yes` 及 `[DHCPv6]` `WithoutRA=solicit`、`[IPv6AcceptRA]` `DHCPv6Client=always`，执行 `networkctl reload`。
 - **启用 `HG5585F-CT/CU` 双频 Wi-Fi 6 AP（默认射频关闭）**：
   ```sh
   cp /etc/hostapd/wlan0.conf.example /etc/hostapd/wlan0.conf
@@ -121,7 +139,7 @@ apt update && apt install -y lm-sensors && sensors
 
 ### 4.1 常规在线升级（保留配置与白名单）
 ```sh
-fit-sysupgrade /tmp/dros-trixie-6.18-fiberhome_hg5382a.itb
+fit-sysupgrade /tmp/dros-bookworm-6.18-fiberhome_hg5382a.itb
 reboot
 ```
 - 写入前检查 `<= 58 MiB` 上限、板型 `compatible`、四个组件的范围和摘要，切换前对暂存卷做完整回读校验（摘要不等于发行者签名，仅使用可信镜像）。
@@ -168,14 +186,17 @@ reboot
 
 ## 6. 发行包构建与校验（Tag / 手动触发）
 
-仓库通过独立的 [`.github/workflows/release.yml`](../.github/workflows/release.yml)（默认最小权限 `contents: read`，仅末尾发布 Job 授予 `contents: write`）自动产出可刷机发行资产：
+仓库通过独立的 [`.github/workflows/release.yml`](../.github/workflows/release.yml)（默认最小权限 `contents: read`，仅末尾发布 Job 授予 `contents: write`）自动产出带上游版本号的可刷机发行资产：
 
-- **Tag 触发（`v*`）**：`vX.Y.Z` 自动发布为正式 **Release**，带 `-` 后缀（如 `v0.1.0-rc1`）自动标为 **Pre-release**；强制要求全部 6 个矩阵 `.itb`（`3` 款设备 × `trixie` / `bookworm`）通过 Gate 4 QEMU `nandsim` 验收后方可发布。
-- **手动触发（`workflow_dispatch`）**：默认发布为 **Draft** 草稿（支持切换为 `prerelease` / `release` / `artifacts-only`），支持按 `boards` / `suites` 逗号列表筛选及应急 `skip_qemu` 开关；同 Tag 重跑会幂等覆盖更新资产与 Release Notes。
-- **发行资产与本地校验**：每个 Release 包含全部 `.itb` 固件、`dros-debs-<tag>-arm64.tar.gz`（确定性打包的自建内核与用户态 `.deb`）、`release-manifest.json` 及 `SHA256SUMS`。下载后执行：
+- **复合版本号格式**：自动读取 Debian 镜像源点版本（如 `12.15`）与 `upstreams.lock.yaml` 内核版本（如 `6.18.71`）：
+  - 有 DROS 版本：`v<dros_ver>-deb<deb>-k<kern>`（如 `v0.1.0-deb12.15-k6.18.71`、预发布 `v0.1.0-rc1-deb12.15-k6.18.71`）；
+  - 无 DROS 版本：固定复用单个滚动 Git Tag **`latest`**，标题与资产文件名仍携带 `latest-deb12.15-k6.18.71`（更新时强推 `latest` 并清理旧版本残留资产）。
+- **Tag 触发（`v*`）**：强制要求全部 3 个矩阵 `.itb`（`3` 款设备 × `bookworm`）通过 Gate 4 QEMU `nandsim` 验收。推送完整复合 Tag 时校验上游版本一致性；推送简短 Tag（如 `v0.1.0`）时 CI 自动创建复合 Tag 发版，并在发布完成后删除远端临时简短 Tag。
+- **手动触发（`workflow_dispatch`）**：`release_tag` 留空即发布滚动 `latest`，默认发布模式为 `auto`（正式版发为公开 Release，预发布版与 `latest` 发为公开 Pre-release，另可选 `release` / `prerelease` / `draft` / `artifacts-only`）；支持按 `boards` / `suites` 筛选与应急 `skip_qemu`。
+- **发行资产与本地校验**：包含带版本号的 `dros-<version>-<board>.itb`、`dros-debs-<version>-arm64.tar.gz`（确定性打包的自建内核与用户态 `.deb`）、`release-manifest.json`（含 `debian_version`、`kernel_version` 与全部上游快照）及 `SHA256SUMS`。下载后执行：
   ```sh
   sha256sum -c SHA256SUMS
   ```
-- **本地组装**：也可以用 `PYTHONPATH=tools python3 -m dros_build release prepare --tag <tag> --images-dir out --kernel-deb-dir build/debs/kernel --userspace-deb-dir build/debs/userspace --out-dir release-out` 在本地生成相同结构的发行目录（若仅构建了部分板型可加 `--allow-partial`）。
+- **本地组装**：可通过 `PYTHONPATH=tools python3 -m dros_build release tag --version v0.1.0` 预览复合版本号，并用 `PYTHONPATH=tools python3 -m dros_build release prepare --tag <tag> --version-label <label> --images-dir out --kernel-deb-dir build/debs/kernel --userspace-deb-dir build/debs/userspace --out-dir release-out` 在本地生成相同结构的发行目录（仅构建部分板型可加 `--allow-partial`）。
 - **私有仓库提示**：若 GitHub 私有仓库的 Actions 分钟数/额度受限导致作业在 `0` step 内失败，请先在 GitHub Settings 检查 Actions 权限与计费额度，或接入 Self-hosted Runner。
 

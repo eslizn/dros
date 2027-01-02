@@ -49,7 +49,7 @@ Once board pins are confirmed, add an overlay under `targets/airoha/an7581/dts/`
 
 Instead of a 15–25 MiB Asterisk deployment, the optional `features/voip-fxs-pcm` feature uses Debian's modular **`baresip-core`** SIP client:
 
-- **Footprint**: ~**1.5 MiB** compressed. Even layered onto `HG5585F`, total `.itb` stays around Bookworm `~52.2 MiB` / Trixie `~56.3 MiB` (both below the `58 MiB` gate).
+- **Footprint**: ~**1.5 MiB** compressed. Even layered onto `HG5585F`, total `.itb` stays around Bookworm `~52.2 MiB` (below the `58 MiB` gate).
 - **Standard FHS paths**: Config lives under `/etc/baresip/` (`config`, `accounts`, `modules`).
 - **Audio & signaling**:
   - Uses the `alsa` backend (G.711 A-law/μ-law, G.722);

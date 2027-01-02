@@ -24,7 +24,7 @@ DROS（Debian-based Router Operating System，基于 Debian 的路由器操作�
 +---------------------------------------------------------------------------------+
 | Layer 4: Debian Suite (suites/)                                                 |
 |   - common/: 全局 APT 无弱依赖、压缩索引、dpkg 文档排除、内核锁定、volatile 日志 |
-|   - trixie/ (Debian 13), bookworm/ (Debian 12): 发行版源、包名映射与兼容性配置   |
+|   - bookworm/ (Debian 12): 发行版源、包名映射与兼容性配置                        |
 +---------------------------------------------------------------------------------+
 | Layer 3: Feature Capabilities (features/)  [支持 requires: 拓扑依赖展开]        |
 |   - router-core, pon-core, pon-airoha-xpon, pon-frontend-paged-bosa             |
@@ -42,7 +42,7 @@ DROS（Debian-based Router Operating System，基于 Debian 的路由器操作�
 ```
 
 **构建组装策略（Per-Board Rootfs）**：
-- 内核与树外模块（`linux-image-*.deb`、`airoha-pon-modules-*.deb`、`airoha-mt76-modules-*.deb`）按 `Target × Kernel Stream` 编译一次，在 `bookworm` 与 `trixie` 间复用；
+- 内核与树外模块（`linux-image-*.deb`、`airoha-pon-modules-*.deb`、`airoha-mt76-modules-*.deb`）按 `Target × Kernel Stream` 编译一次，在同平台全部板型间复用（并保留多发行版扩展能力）；
 - 根文件系统（Rootfs）严格按 **`Board × Suite`** 独立组装：例如 `HG5382A` 不包含 `hostapd`、`mt76` 模块及 USB 栈，体积最优且零冗余；
 - NPU 固件通过 `Provides/Conflicts: airoha-npu-firmware` 强制互斥，避免纯有线板误装 MT7916 WED 固件导致 NPU 启动失败。
 
@@ -92,10 +92,10 @@ Debian run-init -> /sbin/init (/lib/systemd/systemd, PID 1)
 | 业务域 | 选用软件 | 标准配置路径 | 设计要点 |
 | :--- | :--- | :--- | :--- |
 | 网口固定命名 | `systemd-udevd` + DSA | `/etc/systemd/network/1*.link` | `lan2..4` 由 DTS `label` 原生命名；`gdm1`（`offload-airoha-ppe`）、`pon0`（`pon-airoha-xpon`）、`lan1`（`phy-maxlinear-gpy211`）按 Feature 解耦匹配 `OF_FULLNAME`，`wlan*` 匹配 `Type=wlan`，全部锁定 `MACAddressPolicy=none` |
-| 桥接 / IP / VLAN / LAN DHCPv4 & RA | `systemd-networkd` | `/etc/systemd/network/*.{netdev,network}` | `br-lan` 强制 `MACAddressPolicy=none`，默认启用 `DHCPServer=yes` 与 `IPv6SendRA=yes`（下发路由器自身 DNS）；`20-pon0.network` 归属 `pon-core` |
-| PPPoE 拨号 | `ppp` (`pppd`) | `/etc/ppp/peers/provider` | 配合标准 `pon`/`poff` 与 `usepeerdns` 自动同步上游 DNS |
-| 防火墙与硬件加速 | `nftables` | `/etc/nftables.conf`、`/etc/nftables.d/*.nft` | `flowtable` 开启 `flags offload` 驱动 NPU PPE/WED；`pon0` 通过 `pon-core` 的 `10-pon0.nft` 按需注入，内置 PPPoE TCP MSS 钳制与 DHCPv6 入站放行 |
-| LAN DNS 缓存转发 | `dnsmasq-base` (`dnsmasq.service`) | `/etc/dnsmasq.conf`、`/etc/dnsmasq.d/` | 仅监听 `br-lan`/`lo` 53 端口提供 DNS 缓存转发（禁用 DHCP），结合 `networkd-resolvconf` 与 `pppd` 自动联动上游 DNS，禁用 `systemd-resolved` |
+| 桥接 / IP / VLAN / LAN DHCPv4 & RA / PD | `systemd-networkd` | `/etc/systemd/network/*.{netdev,network}` | `br-lan` 强制 `MACAddressPolicy=none`，默认启用 `DHCPServer=yes`、`IPv6SendRA=yes` 与 `DHCPPrefixDelegation=yes`（下发路由器自身 DNS）；预置 `30-ppp-ipv6.network` 自动在 `ppp*` 获取 IPv6 RA + DHCPv6-PD；`20-pon0.network` 及 VLAN `.example` 归属 `pon-core` |
+| PPPoE 拨号 | `ppp` (`pppd`) | `/etc/ppp/peers/provider`（预置 `.example`） | 内置 `ppp@.service`（`pon-core` 通过 drop-in 排序于 `pond@line0.service` 之后），兼容 `pon`/`poff` 与 `usepeerdns` + `+ipv6` |
+| 防火墙与硬件加速 | `nftables` | `/etc/nftables.conf`、`/etc/nftables.d/*.nft` | `flowtable` 开启 `flags offload` 驱动 NPU PPE/WED；`pon0` 通过 `pon-core` 的 `10-pon0.nft` 按需注入，内置 PPPoE TCP MSS 钳制与 DHCPv6 入站放行（`ip6 daddr fe80::/10`） |
+| LAN DNS 缓存转发 | `dnsmasq-base` (`dnsmasq.service`) | `/etc/dnsmasq.conf`、`/etc/dnsmasq.d/` | 仅监听 `br-lan`/`lo` 53 端口提供 DNS 缓存转发（禁用 DHCP），`networkd-resolvconf` 在活跃 `.pppd-backup.*` 期间避让 PPPoE DNS 并在 `ip-down` 后自动回填，禁用 `systemd-resolved` |
 | Wi-Fi 6 AP（HG5585F） | `hostapd` (`hostapd@wlan0`/`wlan1`) | `/etc/hostapd/wlan{0,1}.conf`（预置 `.example`） | 默认射频关闭防未授权接入；使用官方 `openwrt/mt76`（+ 本地 AN7581 NPU/WED 补丁集）与 `wed_enable=Y npu_enable=1` |
 | 通用 xPON 协议代理 | `pond` + `ponctl`（`pondctl` 软链） | `/etc/pon/pon.conf`（标准 INI） | 纯 ISO C11 自研（`pon-userspace`），零第三方依赖与零 Rust；`pon-core` 自动启用 `pond@line0.service`，通过 `pon_hal_ops_t` 解耦硬件 |
 | 升级保留白名单 | `initramfs-overlay-ubi` | `/etc/sysupgrade.conf` | 跨版本刷机保留的额外路径列表 |

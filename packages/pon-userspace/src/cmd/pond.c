@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-#define _GNU_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE
 
 #include "pon/config.h"
 #include "pon/hal.h"
@@ -8,12 +9,13 @@
 #include "pon/proto.h"
 
 #include <errno.h>
-#include <poll.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -353,13 +355,18 @@ int main(int argc, char **argv)
     sigprocmask(SIG_BLOCK, &block_set, NULL);
 
     while (!g_stop) {
-        struct pollfd fds[2];
-        nfds_t nfds = 0;
-        int pkt_idx = -1;
-        int ipc_idx = -1;
+        fd_set rfds;
+        fd_set efds;
+        int maxfd = -1;
         struct timespec ts;
         struct timespec *ts_ptr = NULL;
         int pr;
+
+        if (ipc_fd >= FD_SETSIZE || pkt.fd >= FD_SETSIZE) {
+            fprintf(stderr, "pond: fd exceeds FD_SETSIZE (%d)\n", FD_SETSIZE);
+            exit_code = 1;
+            break;
+        }
 
         if (omci) {
             int ms = pon_omci_agent_next_timeout_ms(omci);
@@ -370,24 +377,23 @@ int main(int argc, char **argv)
             }
         }
 
+        FD_ZERO(&rfds);
+        FD_ZERO(&efds);
         if (pkt.fd >= 0) {
-            pkt_idx = (int)nfds;
-            fds[nfds].fd = pkt.fd;
-            fds[nfds].events = POLLIN;
-            fds[nfds].revents = 0;
-            nfds++;
+            FD_SET(pkt.fd, &rfds);
+            FD_SET(pkt.fd, &efds);
+            if (pkt.fd > maxfd)
+                maxfd = pkt.fd;
         }
-        ipc_idx = (int)nfds;
-        fds[nfds].fd = ipc_fd;
-        fds[nfds].events = POLLIN;
-        fds[nfds].revents = 0;
-        nfds++;
+        FD_SET(ipc_fd, &rfds);
+        if (ipc_fd > maxfd)
+            maxfd = ipc_fd;
 
-        pr = ppoll(fds, nfds, ts_ptr, &empty_set);
+        pr = pselect(maxfd + 1, &rfds, NULL, &efds, ts_ptr, &empty_set);
         if (pr < 0) {
             if (errno == EINTR)
                 continue;
-            fprintf(stderr, "pond: ppoll failed: %s\n", strerror(errno));
+            fprintf(stderr, "pond: pselect failed: %s\n", strerror(errno));
             exit_code = 1;
             break;
         }
@@ -395,7 +401,7 @@ int main(int argc, char **argv)
         if (omci)
             pon_omci_agent_tick(omci);
 
-        if (pkt_idx >= 0 && (fds[pkt_idx].revents & (POLLIN | POLLERR | POLLHUP))) {
+        if (pkt.fd >= 0 && (FD_ISSET(pkt.fd, &rfds) || FD_ISSET(pkt.fd, &efds))) {
             uint8_t rx[2048];
             uint8_t tx[2048];
             uint8_t avc[4096];
@@ -445,9 +451,9 @@ int main(int argc, char **argv)
             }
         }
 
-        if (ipc_idx >= 0 && (fds[ipc_idx].revents & POLLIN)) {
+        if (FD_ISSET(ipc_fd, &rfds)) {
             for (;;) {
-                int cfd = accept4(ipc_fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+                int cfd = accept(ipc_fd, NULL, NULL);
                 if (cfd < 0) {
                     if (errno == EAGAIN || errno == EWOULDBLOCK)
                         break;
@@ -455,6 +461,10 @@ int main(int argc, char **argv)
                         continue;
                     break;
                 }
+                (void)fcntl(cfd, F_SETFD, FD_CLOEXEC);
+                int fl = fcntl(cfd, F_GETFL, 0);
+                if (fl >= 0)
+                    (void)fcntl(cfd, F_SETFL, fl | O_NONBLOCK);
                 if (omci)
                     (void)pon_ipc_serve_client(cfd, pon_omci_agent_ipc_handle, omci);
                 else if (oam)

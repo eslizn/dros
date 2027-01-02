@@ -29,12 +29,6 @@ kernel_streams:
     description: "Forward-looking slot for the next kernel.org longterm LTS branch (non-LTS releases ignored unless tracking_policy is overridden)"
 
 debian_suites:
-  - id: trixie
-    codename: trixie
-    release: "13"
-    enabled: true
-    tier: 1
-
   - id: bookworm
     codename: bookworm
     release: "12"

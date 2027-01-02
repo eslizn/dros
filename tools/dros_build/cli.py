@@ -29,6 +29,8 @@ from dros_build.release import (
     filter_matrix_plan,
     prepare_release_bundle,
     resolve_release_policy,
+    resolve_release_version,
+    resolve_upstream_versions,
 )
 from dros_build.rootfs import build_board_image
 from dros_build.sync import (
@@ -366,28 +368,60 @@ def _cmd_verify_qemu(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_release_tag(args: argparse.Namespace) -> int:
+    repo_root = find_repo_root(Path(args.repo_root) if args.repo_root else None)
+    upstream_vers = resolve_upstream_versions(
+        repo_root,
+        suite=args.suite,
+        kernel_stream=args.kernel_stream,
+        debian_version=args.debian_version,
+    )
+    ver_info = resolve_release_version(
+        args.version,
+        event_name="workflow_dispatch",
+        debian_version=upstream_vers["debian_version"],
+        kernel_version=upstream_vers["kernel_version"],
+    )
+    if args.json:
+        print(json.dumps(ver_info, indent=2, default=_json_default))
+    else:
+        print(ver_info["version_label"])
+    return 0
+
+
 def _cmd_release_plan(args: argparse.Namespace) -> int:
     repo_root = find_repo_root(Path(args.repo_root) if args.repo_root else None)
+    filtered = filter_matrix_plan(
+        build_matrix_plan(repo_root),
+        boards_csv="" if args.event == "push" else args.boards,
+        suites_csv="" if args.event == "push" else args.suites,
+    )
+    eff_suite = str(filtered["image_jobs"][0]["suite"])
+    eff_stream = args.kernel_stream or str(filtered["image_jobs"][0]["kernel_stream"])
+    upstream_vers = resolve_upstream_versions(
+        repo_root,
+        suite=eff_suite,
+        kernel_stream=eff_stream,
+        debian_version=args.debian_version,
+    )
     policy = resolve_release_policy(
         event_name=args.event,
         tag=args.tag,
         publish_mode=args.publish_mode,
         skip_qemu=args.skip_qemu,
-    )
-    filtered = filter_matrix_plan(
-        build_matrix_plan(repo_root),
-        boards_csv="" if args.event == "push" else args.boards,
-        suites_csv="" if args.event == "push" else args.suites,
+        debian_version=upstream_vers["debian_version"],
+        kernel_version=upstream_vers["kernel_version"],
     )
     payload = {**policy, **filtered}
     if args.json:
         print(json.dumps(payload, indent=2, default=_json_default))
     else:
         print(
-            f"Release plan: tag={payload['tag']} mode={payload['publish_mode']} "
-            f"publish={payload['should_publish']} draft={payload['is_draft']} "
-            f"prerelease={payload['is_prerelease']} qemu={payload['run_qemu']} "
-            f"kernels={len(payload['kernel_jobs'])} images={len(payload['image_jobs'])}"
+            f"Release plan: tag={payload['tag']} label={payload['version_label']} "
+            f"mode={payload['publish_mode']} publish={payload['should_publish']} "
+            f"draft={payload['is_draft']} prerelease={payload['is_prerelease']} "
+            f"qemu={payload['run_qemu']} kernels={len(payload['kernel_jobs'])} "
+            f"images={len(payload['image_jobs'])}"
         )
     return 0
 
@@ -398,6 +432,8 @@ def _cmd_release_prepare(args: argparse.Namespace) -> int:
         repo_root,
         tag=args.tag,
         images_dir=Path(args.images_dir),
+        version_label=args.version_label,
+        debian_version=args.debian_version,
         kernel_deb_dir=Path(args.kernel_deb_dir) if args.kernel_deb_dir else None,
         userspace_deb_dir=Path(args.userspace_deb_dir) if args.userspace_deb_dir else None,
         out_dir=Path(args.out_dir),
@@ -410,7 +446,10 @@ def _cmd_release_prepare(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(result, indent=2, default=_json_default))
     else:
-        print(f"OK: prepared release bundle for {result['tag']} at {result['out_dir']}")
+        print(
+            f"OK: prepared release bundle for {result['version_label']} "
+            f"(tag={result['tag']}) at {result['out_dir']}"
+        )
         print(f"  images: {len(result['images'])}")
         if result["debs_archive"]:
             print(f"  debs: {result['debs_archive']['filename']}")
@@ -569,12 +608,28 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_rel = sub.add_parser("release", help="Plan and assemble GitHub Release bundles")
     rsub = p_rel.add_subparsers(dest="release_cmd", required=True)
+    p_rtag = rsub.add_parser(
+        "tag", help="Resolve composite release version label with upstream versions"
+    )
+    p_rtag.add_argument(
+        "--version",
+        default="",
+        help="DROS version (e.g. v0.1.0, 0.1.0-rc1, or empty for rolling latest)",
+    )
+    p_rtag.add_argument("--debian-version", default=None)
+    p_rtag.add_argument("--kernel-stream", default="6.18")
+    p_rtag.add_argument("--suite", default="bookworm")
+    p_rtag.add_argument("--json", action="store_true")
+    p_rtag.set_defaults(func=_cmd_release_tag)
+
     p_rplan = rsub.add_parser(
         "plan", help="Resolve release policy and filtered build matrix for CI"
     )
     p_rplan.add_argument("--event", choices=("push", "workflow_dispatch"), required=True)
-    p_rplan.add_argument("--tag", required=True)
-    p_rplan.add_argument("--publish-mode", choices=VALID_PUBLISH_MODES, default="draft")
+    p_rplan.add_argument("--tag", default="")
+    p_rplan.add_argument("--publish-mode", choices=VALID_PUBLISH_MODES, default="auto")
+    p_rplan.add_argument("--debian-version", default=None)
+    p_rplan.add_argument("--kernel-stream", default=None)
     p_rplan.add_argument("--boards", default="")
     p_rplan.add_argument("--suites", default="")
     p_rplan.add_argument("--skip-qemu", action="store_true")
@@ -586,6 +641,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Assemble FIT images, reproducible .deb tarball, manifest, SHA256SUMS, and notes",
     )
     p_rprep.add_argument("--tag", required=True)
+    p_rprep.add_argument("--version-label", default=None)
+    p_rprep.add_argument("--debian-version", default=None)
     p_rprep.add_argument("--images-dir", required=True)
     p_rprep.add_argument("--kernel-deb-dir", default=None)
     p_rprep.add_argument("--userspace-deb-dir", default=None)

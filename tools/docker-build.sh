@@ -14,7 +14,7 @@ inside it with the repository bind-mounted at /workspace.
 
 Examples:
   ./tools/docker-build.sh build-all
-  DROS_BOARDS=fiberhome_hg5382a DROS_SUITES=trixie ./tools/docker-build.sh build-all
+  DROS_BOARDS=fiberhome_hg5382a DROS_SUITES=bookworm ./tools/docker-build.sh build-all
   DROS_VERIFY_QEMU=1 ./tools/docker-build.sh build-all
   ./tools/docker-build.sh python3 -m dros_build validate
   ./tools/docker-build.sh python3 -m dros_build build packages --out-dir build/debs/userspace
@@ -23,7 +23,7 @@ Examples:
 Environment overrides:
   DROS_DOCKER_IMAGE    Image tag (default: dros-builder:latest)
   DROS_KERNEL_STREAM   Kernel stream for build-all (default: 6.18)
-  DROS_SUITES          Space-separated Debian suites (default: "trixie bookworm")
+  DROS_SUITES          Space-separated Debian suites (default: "bookworm")
   DROS_BOARDS          Space-separated board IDs
   DROS_VERIFY_QEMU     Set to 1 to run QEMU nandsim verification after each image
   SSH_AUTHORIZED_KEYS     Optional SSH public key(s) injected into root authorized_keys

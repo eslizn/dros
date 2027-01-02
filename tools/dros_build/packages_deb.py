@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,6 +14,40 @@ import yaml
 DEFAULT_OUT_DIR = Path("build/debs/userspace")
 DEFAULT_CC = "aarch64-linux-gnu-gcc"
 DEFAULT_STRIP = "aarch64-linux-gnu-strip"
+MAX_TARGET_GLIBC: tuple[int, int] = (2, 36)
+_GLIBC_VER_RE = re.compile(r"GLIBC_(\d+)\.(\d+)")
+
+
+def verify_max_glibc_version(
+    elf_path: Path,
+    max_version: tuple[int, int] = MAX_TARGET_GLIBC,
+) -> tuple[int, int]:
+    """Fail if an ELF dynamic symbol table requires a glibc newer than max_version."""
+    readelf = shutil.which("readelf") or shutil.which("aarch64-linux-gnu-readelf")
+    if readelf:
+        cmd = [readelf, "--dyn-syms", "-W", str(elf_path)]
+    else:
+        objdump = shutil.which("objdump") or shutil.which("aarch64-linux-gnu-objdump")
+        if not objdump:
+            raise FileNotFoundError("Neither readelf nor objdump is available to audit GLIBC ABI")
+        cmd = [objdump, "-T", str(elf_path)]
+
+    proc = subprocess.run(cmd, check=True, capture_output=True, text=True)
+    versions = [
+        (int(m.group(1)), int(m.group(2)))
+        for m in _GLIBC_VER_RE.finditer(proc.stdout)
+    ]
+    if not versions:
+        return (0, 0)
+    highest = max(versions)
+    if highest > max_version:
+        bad = sorted({v for v in versions if v > max_version})
+        bad_str = ", ".join(f"GLIBC_{maj}.{minor}" for maj, minor in bad)
+        raise RuntimeError(
+            f"{elf_path.name} requires {bad_str} "
+            f"(> {max_version[0]}.{max_version[1]} supported by Debian 12 bookworm)"
+        )
+    return highest
 
 
 def _load_package_manifest(pkg_dir: Path) -> dict[str, Any]:
@@ -146,6 +181,9 @@ def build_pon_userspace_deb(
         if strip_bin:
             subprocess.run([strip_bin, str(dest_pond), str(dest_ponctl)], check=True)
 
+    verify_max_glibc_version(dest_pond)
+    verify_max_glibc_version(dest_ponctl)
+
     pondctl_link = usr_bin / "pondctl"
     pondctl_link.symlink_to("../sbin/ponctl")
 
@@ -261,6 +299,8 @@ def build_router_buttons_deb(
         strip_bin = shutil.which(strip)
         if strip_bin:
             subprocess.run([strip_bin, str(dest_daemon)], check=True)
+
+    verify_max_glibc_version(dest_daemon)
 
     conffiles = _install_manifest_files(pkg_dir, stage_dir, manifest)
     _write_debian_metadata(

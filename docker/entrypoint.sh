@@ -54,7 +54,7 @@ fi
 if [ "$1" = "build-all" ]; then
     shift
     kernel_stream="${DROS_KERNEL_STREAM:-6.18}"
-    suites="${DROS_SUITES:-trixie bookworm}"
+    suites="${DROS_SUITES:-bookworm}"
     boards="${DROS_BOARDS:-fiberhome_hg5382a fiberhome_hg5585f-ct fiberhome_hg5585f-cu}"
 
     python3 -m dros_build validate

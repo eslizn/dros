@@ -65,7 +65,7 @@ To cut footprint without breaking `dpkg -V` or online `apt install`, rootfs buil
 2. **Persistent doc/locale exclusion** (`/etc/dpkg/dpkg.cfg.d/01nodoc`): Uses `path-exclude` to strip `/usr/share/doc/*` (keeping `copyright` for license compliance), `/usr/share/man/*`, `/usr/share/info/*`, `/usr/share/locale/*` (keeping `C.UTF-8`), `/usr/include/*`, and static `*.a` libraries.
 3. **Compressed APT indexes & no translation packs** (`/etc/apt/apt.conf.d/02compress-indexes`): Enables `Acquire::GzipIndexes "true";` and `APT::Acquire::Languages "none";`, shrinking `apt update` indexes on disk from ~95 MiB to **~14 MiB** (~3× faster parsing). Lists and `.deb` caches are purged before packing.
 4. **Compact `initramfs`, flash wear protection & high compression**:
-   - `packages/initramfs-overlay-ubi/hooks/overlay-ubi` sets `PREREQ="udev"` and strips the ~`13.5 MiB` uncompressed `hwdb.bin` (removing pre-existing BusyBox hardlinks before `copy_exec` so real `util-linux` `losetup` is preserved), trimming `trixie` `.itb` images by ~`1.7 MiB`.
+   - `packages/initramfs-overlay-ubi/hooks/overlay-ubi` sets `PREREQ="udev"` and strips the ~`13.5 MiB` uncompressed `hwdb.bin` (removing pre-existing BusyBox hardlinks before `copy_exec` so real `util-linux` `losetup` is preserved).
    - `journald` sets `Storage=volatile` and `RuntimeMaxUse=8M` (zero journal wear on NAND).
    - `CONFIG_ZRAM=m` provides compressed RAM swap to prevent OOM during large `dpkg` unpacks without touching flash.
    - SquashFS flags: `mksquashfs -comp xz -b 256K -Xbcj arm -noappend` (ARM BCJ filter significantly boosts ratio).
@@ -75,18 +75,15 @@ To cut footprint without breaking `dpkg -V` or online `apt install`, rootfs buil
 
 ## 4. Measured Production Image Sizes (FIT `.itb`, Gate `<= 58.00 MiB`)
 
-All 6 production images have passed Gates 3 & 4 (uncompressed raw `Image` = `17.14 MiB`, well within `<= 36.00 MiB`):
+Measured Debian 12 `bookworm` image sizes across all 3 boards (`HG5382A` reflects the latest `6.18.71` pure-C11 + `router-buttons` + `hwmon` + embedded NPU-firmware `initramfs` build; uncompressed raw `Image` = `17.20 MiB`, well within `<= 36.00 MiB`):
 
 | Image (Suite × Board) | Kernel (`Image.gz`) + DTB | `initramfs.cpio.xz` | SquashFS (`rootfs`) | Total FIT `.itb` | Headroom under `58 MiB` | `rootfs_data` / Reserve |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `bookworm` × `HG5382A` | `6.90 MiB` | `4.15 MiB` | `37.98 MiB` | **`49.04 MiB`** | `8.96 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
+| `bookworm` × `HG5382A` | `6.91 MiB` | `4.04 MiB` | `37.23 MiB` | **`48.21 MiB`** | `9.79 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
 | `bookworm` × `HG5585F-CT` | `6.90 MiB` | `4.14 MiB` | `39.68 MiB` | **`50.73 MiB`** | `7.27 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
 | `bookworm` × `HG5585F-CU` | `6.90 MiB` | `4.14 MiB` | `39.68 MiB` | **`50.73 MiB`** | `7.27 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
-| `trixie` × `HG5382A` | `6.90 MiB` | `6.17 MiB` | `39.95 MiB` | **`53.04 MiB`** | `4.96 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
-| `trixie` × `HG5585F-CT` | `6.90 MiB` | `6.16 MiB` | `41.73 MiB` | **`54.80 MiB`** | `3.20 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
-| `trixie` × `HG5585F-CU` | `6.90 MiB` | `6.16 MiB` | `41.73 MiB` | **`54.80 MiB`** | `3.20 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
 
-> Exact byte counts, `/images/rootfs` alignment offsets, and SHA256 digests are recorded in [06. M1 End-to-End Acceptance Report](06-acceptance-report.md).
+> Exact byte counts, `/images/rootfs` alignment offsets, and SHA256 digests for `HG5382A` are recorded in [06. DROS End-to-End Acceptance Report](06-acceptance-report.md); `HG5585F-CT`/`CU` numbers reflect the earlier baseline measurements.
 
 ---
 
@@ -97,7 +94,7 @@ Running `apt install` on a writable OverlayFS and later flashing a newer SquashF
 DROS eliminates both issues with three coordinated safeguards:
 
 1. **APT pinning on kernel-layer packages** (`/etc/apt/preferences.d/00-hold-kernel`): Pins `linux-image-*`, `linux-headers-*`, `airoha-pon-modules`, `airoha-pon-modules-*`, `airoha-mt76-modules`, `airoha-mt76-modules-*`, and `initramfs-overlay-ubi` at `Pin-Priority: -1` (updated only atomically via `fit-sysupgrade`).
-2. **Immutable build fingerprint (`/etc/image-id`)**: Every build stamps a unique `BUILD_ID` (e.g. `trixie-6.18-fiberhome_hg5382a-<timestamp>`) into SquashFS.
+2. **Immutable build fingerprint (`/etc/image-id`)**: Every build stamps a unique `BUILD_ID` (e.g. `bookworm-6.18-fiberhome_hg5382a-<timestamp>`) into SquashFS.
 3. **Automatic `initramfs` reconciliation** (`scripts/local-bottom/overlay-ubi`):
    - Compares `/run/rom/etc/image-id` against `/run/overlay/upper/.base-image-id`.
    - **Match**: Mounts OverlayFS normally with zero changes.

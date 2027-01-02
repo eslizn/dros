@@ -25,7 +25,7 @@ To scale cleanly from `Airoha AN7581` to future platforms such as `AN7583`, `Rea
 | Layer 4: Debian Suite (suites/)                                                 |
 |   - common/: APT no-recommends, compressed indexes, dpkg nodoc, kernel holds,   |
 |              volatile journald                                                  |
-|   - trixie/ (Debian 13), bookworm/ (Debian 12): mirrors, package maps, quirks   |
+|   - bookworm/ (Debian 12): mirrors, package maps, quirks                        |
 +---------------------------------------------------------------------------------+
 | Layer 3: Feature Capabilities (features/)  [topological requires: expansion]    |
 |   - router-core, pon-core, pon-airoha-xpon, pon-frontend-paged-bosa             |
@@ -43,7 +43,7 @@ To scale cleanly from `Airoha AN7581` to future platforms such as `AN7583`, `Rea
 ```
 
 **Assembly strategy (Per-Board Rootfs)**:
-- Kernel and out-of-tree modules (`linux-image-*.deb`, `airoha-pon-modules-*.deb`, `airoha-mt76-modules-*.deb`) compile once per `Target × Kernel Stream` and are reused across `bookworm` and `trixie`.
+- Kernel and out-of-tree modules (`linux-image-*.deb`, `airoha-pon-modules-*.deb`, `airoha-mt76-modules-*.deb`) compile once per `Target × Kernel Stream` and are reused across all boards on the SoC (keeping multi-suite extensibility).
 - Root filesystems are assembled independently per **`Board × Suite`**: for example, `HG5382A` omits `hostapd`, `mt76`, and the USB stack for minimal footprint.
 - NPU firmware packages enforce mutual exclusion via `Provides/Conflicts: airoha-npu-firmware` so wired-only boards never boot with MT7916 WED firmware.
 
@@ -94,10 +94,10 @@ Debian run-init -> /sbin/init (/lib/systemd/systemd, PID 1)
 | Domain | Software | Standard Path | Design Notes |
 | :--- | :--- | :--- | :--- |
 | Fixed interface naming | `systemd-udevd` + DSA | `/etc/systemd/network/1*.link` | `lan2..4` named by DTS `label`; `gdm1` (`offload-airoha-ppe`), `pon0` (`pon-airoha-xpon`), and `lan1` (`phy-maxlinear-gpy211`) matched per feature via `OF_FULLNAME`, `wlan*` via `Type=wlan`, all with `MACAddressPolicy=none` |
-| Bridge / IP / VLAN / LAN DHCPv4 & RA | `systemd-networkd` | `/etc/systemd/network/*.{netdev,network}` | `br-lan` enforces `MACAddressPolicy=none` and enables `DHCPServer=yes` + `IPv6SendRA=yes` advertising the router as DNS; `20-pon0.network` lives in `pon-core` |
-| PPPoE dialing | `ppp` (`pppd`) | `/etc/ppp/peers/provider` | Uses standard `pon`/`poff` and `usepeerdns` upstream DNS sync |
-| Firewall & offload | `nftables` | `/etc/nftables.conf`, `/etc/nftables.d/*.nft` | `flowtable` (`flags offload`) drives Airoha NPU PPE/WED; `pon0` is injected conditionally by `pon-core`'s `10-pon0.nft`, with PPPoE TCP MSS clamping and DHCPv6 client input rules |
-| LAN DNS cache & forwarder | `dnsmasq-base` (`dnsmasq.service`) | `/etc/dnsmasq.conf`, `/etc/dnsmasq.d/` | DNS-only on `br-lan`/`lo` port 53 (DHCP disabled); auto-syncs upstream DNS via `networkd-resolvconf` and `pppd`; `systemd-resolved` excluded |
+| Bridge / IP / VLAN / LAN DHCPv4 & RA / PD | `systemd-networkd` | `/etc/systemd/network/*.{netdev,network}` | `br-lan` enforces `MACAddressPolicy=none` and enables `DHCPServer=yes`, `IPv6SendRA=yes`, and `DHCPPrefixDelegation=yes` (advertising router DNS); `30-ppp-ipv6.network` acquires IPv6 RA + DHCPv6-PD on `ppp*`; `20-pon0.network` and VLAN `.example` templates live in `pon-core` |
+| PPPoE dialing | `ppp` (`pppd`) | `/etc/ppp/peers/provider` (`.example` template) | Ships native `ppp@.service` (`pon-core` adds `After=pond@line0.service` drop-in), compatible with `pon`/`poff`, `usepeerdns`, and `+ipv6` |
+| Firewall & offload | `nftables` | `/etc/nftables.conf`, `/etc/nftables.d/*.nft` | `flowtable` (`flags offload`) drives Airoha NPU PPE/WED; `pon0` is injected conditionally by `pon-core`'s `10-pon0.nft`, with PPPoE TCP MSS clamping and DHCPv6 client input rules (`ip6 daddr fe80::/10`) |
+| LAN DNS cache & forwarder | `dnsmasq-base` (`dnsmasq.service`) | `/etc/dnsmasq.conf`, `/etc/dnsmasq.d/` | DNS-only on `br-lan`/`lo` port 53 (DHCP disabled); `networkd-resolvconf` yields to active `.pppd-backup.*` PPPoE DNS and resyncs on `ip-down`; `systemd-resolved` excluded |
 | Wi-Fi 6 AP (HG5585F) | `hostapd` (`hostapd@wlan0`/`wlan1`) | `/etc/hostapd/wlan{0,1}.conf` (`.example` templates) | Radios stay off by default for security; uses official `openwrt/mt76` (+ local AN7581 NPU/WED patches) with `wed_enable=Y npu_enable=1` |
 | Generic xPON control agent | `pond` + `ponctl` (`pondctl` symlink) | `/etc/pon/pon.conf` (standard INI) | Pure ISO C11 (`pon-userspace`, zero Rust/external deps); `pon-core` enables `pond@line0.service`, decoupled from SoC hardware via `pon_hal_ops_t` |
 | Upgrade whitelist | `initramfs-overlay-ubi` | `/etc/sysupgrade.conf` | Extra paths preserved across firmware upgrades |

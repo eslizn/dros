@@ -6,8 +6,18 @@ set -eu
 
 STATE_FILE="${NETWORKD_STATE_FILE:-/run/systemd/netif/state}"
 RESOLV_FILE="${RESOLV_CONF_FILE:-/etc/resolv.conf}"
+SYS_NET_DIR="${SYS_CLASS_NET_DIR:-/sys/class/net}"
 
 [ -r "$STATE_FILE" ] || exit 0
+
+for bak in "${RESOLV_FILE}.pppd-backup."*; do
+	[ -e "$bak" ] || continue
+	ppp_if="${bak#"${RESOLV_FILE}.pppd-backup."}"
+	if [ -n "$ppp_if" ] && [ -e "${SYS_NET_DIR}/${ppp_if}" ]; then
+		exit 0
+	fi
+	rm -f "$bak"
+done
 
 if [ -f "$RESOLV_FILE" ]; then
 	if grep -q '^# PPP:' "$RESOLV_FILE" 2>/dev/null; then

@@ -77,9 +77,11 @@ def test_matrix_deduplication_and_next_lts_expansion(tmp_path: Path) -> None:
     assert len(plan["kernel_jobs"]) == 1
     assert plan["kernel_jobs"][0]["target"] == "airoha/an7581"
     assert plan["kernel_jobs"][0]["kernel_stream"] == "6.18"
-    assert len(plan["image_jobs"]) == 6
+    assert len(plan["image_jobs"]) == 3
+    assert {job["suite"] for job in plan["image_jobs"]} == {"bookworm"}
+    assert not (REPO_ROOT / "suites" / "trixie").exists()
 
-    # Copy minimal repo layout and enable next-lts to verify 2x6 expansion.
+    # Copy minimal repo layout and enable next-lts to verify 2x3 expansion.
     repo_copy = tmp_path / "dros"
     shutil.copytree(
         REPO_ROOT,
@@ -97,7 +99,7 @@ def test_matrix_deduplication_and_next_lts_expansion(tmp_path: Path) -> None:
 
     expanded = build_matrix_plan(repo_copy)
     assert len(expanded["kernel_jobs"]) == 2
-    assert len(expanded["image_jobs"]) == 12
+    assert len(expanded["image_jobs"]) == 6
 
 
 def test_fit_memory_window_gates() -> None:

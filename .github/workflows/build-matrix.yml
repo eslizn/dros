@@ -202,6 +202,14 @@ jobs:
             qemu-user-static binfmt-support arch-test qemu-system-arm
           python3 -m pip install "PyYAML>=6.0"
 
+      - name: Ensure arm64 binfmt_misc registration
+        run: |
+          if ! arch-test arm64 >/dev/null 2>&1; then
+            sudo systemctl restart systemd-binfmt \
+              || sudo dpkg-reconfigure -f noninteractive qemu-user-static || true
+            arch-test arm64
+          fi
+
       - name: Build per-board Rootfs and FIT .itb image
         run: |
           PYTHONPATH=tools python3 -m dros_build build image \

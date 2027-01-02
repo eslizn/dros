@@ -1,0 +1,4 @@
+# DROS zram-tools configuration aligned with kernel CONFIG_ZRAM_BACKEND_ZSTD=y.
+ALGO=zstd
+PERCENT=50
+PRIORITY=100

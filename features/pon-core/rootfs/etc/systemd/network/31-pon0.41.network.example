@@ -1,0 +1,20 @@
+# Copy to /etc/systemd/network/31-pon0.41.network.
+# - For PPPoE over VLAN: keep as-is and set nic-pon0.41 in /etc/ppp/peers/provider.
+# - For IPoE / DHCP over VLAN: uncomment DHCP=yes, IPv6AcceptRA=yes, and the sections below.
+[Match]
+Name=pon0.41
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+ConfigureWithoutCarrier=yes
+KeepConfiguration=yes
+#DHCP=yes
+#IPv6AcceptRA=yes
+
+#[DHCPv6]
+#WithoutRA=solicit
+
+#[IPv6AcceptRA]
+#DHCPv6Client=always

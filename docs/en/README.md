@@ -17,7 +17,7 @@ This directory mirrors the complete DROS (Debian-based Router Operating System) 
 ## Architecture & Internals
 
 - [01. Layered Architecture & Native Debian Control Plane](01-architecture.md) — Five architectural invariants, four-layer orthogonal model, mainline `ubiblock` + `fdtget` + `losetup` boot flow, native Debian FHS mapping, pure-C11 generic PON service (`pond` / `ponctl` / `/etc/pon/pon.conf`), hardware offload loop, and runtime hardening measures.
-- [02. Storage Layout, Memory Gates & Trimming](02-storage-and-trimming.md) — 256 MiB Parallel NAND and UBI volume contract, 512 MiB DDR4 memory map and dual hard gates (`.itb <= 58 MiB`, raw `Image <= 36 MiB`), four-tier lossless `mmdebstrap` trimming, measured sizes for all 6 images, and OverlayFS cross-version shadowing protection.
+- [02. Storage Layout, Memory Gates & Trimming](02-storage-and-trimming.md) — 256 MiB Parallel NAND and UBI volume contract, 512 MiB DDR4 memory map and dual hard gates (`.itb <= 58 MiB`, raw `Image <= 36 MiB`), four-tier lossless `mmdebstrap` trimming, measured sizes for all 3 images, and OverlayFS cross-version shadowing protection.
 - [03. 2D Build Matrix & Upstream Patch Pipeline](03-upstream-and-patches.md) — `Kernel Stream × Debian Suite × Board` matrix with shared kernel `.deb`s, direct official upstreams and internalized components, single-directory `10-openwrt-bsp` provenance with a three-layer zero-fuzz patch queue, `dros_build.sync` rebasing workflow, and four automated CI gates.
 - [05. VoIP (FXS/PCM) Technical Roadmap](05-voip-fxs-roadmap.md) — AN7581 ASoC PCM readiness, kernel module and DT Overlay reservation, `extract-voip-hw.sh` stock firmware probe, lightweight `baresip-core` integration, and phased bring-up plan.
 

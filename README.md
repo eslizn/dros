@@ -6,10 +6,10 @@
 
 原汁原味的 Debian（`arm64`）路由器与 10G xPON 光猫操作系统
 
-[![Debian](https://img.shields.io/badge/Debian-12%20Bookworm%20%7C%2013%20Trixie-A81D33?style=flat-square&logo=debian&logoColor=white)](suites/)
+[![Debian](https://img.shields.io/badge/Debian-12%20Bookworm-A81D33?style=flat-square&logo=debian&logoColor=white)](suites/)
 [![Linux LTS](https://img.shields.io/badge/Linux%20LTS-6.18.71-FCC624?style=flat-square&logo=linux&logoColor=black)](upstreams.lock.yaml)
 [![Arch](https://img.shields.io/badge/Arch-ARM64-0091BD?style=flat-square&logo=arm&logoColor=white)](#已支持设备)
-[![FIT Image](https://img.shields.io/badge/FIT%20Image-49--55%20MiB%20(%E2%89%A458%20MiB)-2EA44F?style=flat-square)](#已支持设备)
+[![FIT Image](https://img.shields.io/badge/FIT%20Image-48--51%20MiB%20(%E2%89%A458%20MiB)-2EA44F?style=flat-square)](#已支持设备)
 [![Target Python](https://img.shields.io/badge/Target%20Python-Zero-3776AB?style=flat-square)](#核心特性)
 [![Bootloader](https://img.shields.io/badge/Bootloader-uboot--an758x-555555?style=flat-square)](https://github.com/pbs05/uboot-an758x)
 
@@ -21,7 +21,7 @@
 
 ---
 
-DROS 基于官方 Debian（Debian 12 `bookworm` 与 Debian 13 `trixie`）裁剪构建，完整保留 `glibc`、`systemd`（PID 1）、`apt`/`dpkg`、标准 `initramfs-tools` 与 `openssh-server` 生态。系统封装为 `49–55 MiB` 的防掉电单包 External-Data FIT（`.itb`）镜像，开箱提供 10G xPON 光猫接入、硬件流表卸载、全载荷校验在线升级与一键原子回滚，并与 [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x) 无缝互刷。
+DROS 基于官方 Debian 12（`bookworm` LTS）裁剪构建，完整保留 `glibc`、`systemd`（PID 1）、`apt`/`dpkg`、标准 `initramfs-tools` 与 `openssh-server` 生态。系统封装为 `48–51 MiB` 的防掉电单包 External-Data FIT（`.itb`）镜像，开箱提供 10G xPON 光猫接入、硬件流表卸载、全载荷校验在线升级与一键原子回滚，并与 [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x) 无缝互刷。
 
 > [!IMPORTANT]
 > **首次登录安全提示**：推荐在构建时通过环境变量注入 `SSH_AUTHORIZED_KEYS`。否则请使用隔离网线直连设备并执行 `ssh -tt root@192.168.1.1`——初始 `root` 密码为空，首登后立即强制改密；同一 LAN 内的其他设备也可能抢先接管首次登录。
@@ -35,9 +35,9 @@ DROS 基于官方 Debian（Debian 12 `bookworm` 与 Debian 13 `trixie`）裁剪�
 | **原汁原味 Debian** | 零私有配置目录（无 `/etc/dros/`、`/etc/config/`、`/etc/board.json`），所有服务直用标准 Debian `/etc` 路径；支持在线 `apt install`，目标固件零 Python。 |
 | **通用纯 C11 10G xPON 接入** | 拆分为通用 `pon-core`（纯 C11 `pon-userspace`：`pond` + `ponctl`，支持 `XG-PON` / `XGS-PON` / `10G-EPON`，零 Rust/Cargo）与硬件适配 `pon-airoha-xpon`（`requires: [pon-core]`，内化 GPL-2.0 `airoha-pon-modules`）；使用标准 INI `/etc/pon/pon.conf` 与三级身份默认值推导，纯以太网板型零 PON 耦合。 |
 | **线速硬件流表卸载** | `nftables` `flowtable`（`flags offload`）联动 Airoha NPU PPE（有线）与 MT7916 Wi-Fi 6 WED（无线，基于官方 `openwrt/mt76` + 18 枚本地补丁）；按板严格分流有线版与无线版 NPU 固件，避免误刷崩溃。 |
-| **闪存友好与原子升级回滚** | `49–55 MiB` External-Data FIT `.itb`（主线 `ubiblock` + 只读 SquashFS XZ ARM BCJ）搭配 `UBIFS zstd` OverlayFS、内存 `volatile` 日志与 `zram` 降低 NAND 磨损；首启自动预留 `64 MiB` 暂存区，支持全载荷 SHA-256 回读校验的活体 `fit-sysupgrade`、一键 `--rollback`、跨版本配置保留与 `apt-restore-packages`。 |
+| **闪存友好与原子升级回滚** | `48–51 MiB` External-Data FIT `.itb`（主线 `ubiblock` + 只读 SquashFS XZ ARM BCJ）搭配 `UBIFS zstd` OverlayFS、内存 `volatile` 日志与 `zram` 降低 NAND 磨损；首启自动预留 `64 MiB` 暂存区，支持全载荷 SHA-256 回读校验的活体 `fit-sysupgrade`、一键 `--rollback`、跨版本配置保留与 `apt-restore-packages`。 |
 | **开箱即用路由与安全默认** | `systemd-networkd` 接管 LAN DHCPv4 与 IPv6 RA，`dnsmasq-base` 仅监听 `br-lan` / `lo` 53 端口提供 DNS 缓存转发并自动同步上游 DNS；内置模块化 `WireGuard`、USB 网卡 / 4G-5G 共享备份 WAN 与 `FAT`/`exFAT`/`NTFS3`；Wi-Fi 6 默认关闭射频并附双频 `hostapd` 模板。 |
-| **多版本矩阵与自动化验收** | 默认追踪**最新活跃 Linux LTS（`longterm`）**（自动忽略非 LTS `stable`/`mainline`），同一份 LTS 内核 `.deb` 跨 `bookworm` 与 `trixie` 复用；三层零偏移补丁队列配合内置 `verify qemu`（`256 MiB nandsim`）与宿主机 ASan/UBSan C11 测试全链路自动验收。 |
+| **LTS 内核矩阵与自动化验收** | 基于 Debian 12 `bookworm`，默认追踪**最新活跃 Linux LTS（`longterm`）**（自动忽略非 LTS `stable`/`mainline`），同一份 LTS 内核 `.deb` 跨同平台全部板型复用；三层零偏移补丁队列配合内置 `verify qemu`（`256 MiB nandsim`）与宿主机 ASan/UBSan C11 测试全链路自动验收。 |
 
 ---
 
@@ -45,9 +45,9 @@ DROS 基于官方 Debian（Debian 12 `bookworm` 与 Debian 13 `trixie`）裁剪�
 
 | 设备 ID | 型号 | SoC / 内存 / 闪存 | 有线网口 | Wi-Fi 6 / USB 3.0 | xPON | 实测 `.itb`（`≤ 58 MiB`） |
 | :--- | :--- | :--- | :--- | :---: | :---: | :--- |
-| `fiberhome_hg5382a` | FiberHome HG5382A | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | — | ✅ | Bookworm `49.1 MiB` / Trixie `53.3 MiB` |
-| `fiberhome_hg5585f-ct` | FiberHome HG5585F (CT) | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | ✅ MT7916D + USB 3.0 | ✅ | Bookworm `50.8 MiB` / Trixie `54.9 MiB` |
-| `fiberhome_hg5585f-cu` | FiberHome HG5585F (CU) | AN7581 / 512M / 256M PNAND | `lan1..4` 全千兆 | ✅ MT7916D + USB 3.0 | ✅ | Bookworm `50.8 MiB` / Trixie `54.9 MiB` |
+| `fiberhome_hg5382a` | FiberHome HG5382A | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | — | ✅ | Bookworm `48.21 MiB` |
+| `fiberhome_hg5585f-ct` | FiberHome HG5585F (CT) | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | ✅ MT7916D + USB 3.0 | ✅ | Bookworm `50.73 MiB` |
+| `fiberhome_hg5585f-cu` | FiberHome HG5585F (CU) | AN7581 / 512M / 256M PNAND | `lan1..4` 全千兆 | ✅ MT7916D + USB 3.0 | ✅ | Bookworm `50.73 MiB` |
 
 > [!TIP]
 > 刷机前请务必完整备份原厂全闪存与 `factory` 分区。详细步骤（原厂转换、`uboot-an758x` Web 恢复页刷入、升级与回滚）见 [07. 实机刷机、日常运维与故障回滚指南](docs/07-flashing-and-operations.md)。
@@ -61,8 +61,8 @@ flowchart LR
     T["targets/ (SoC BSP)"] --> B["dros_build 流水线"]
     F["features/ (即插即用能力)"] --> B
     P["boards/ (板级档案 YAML)"] --> B
-    S["suites/ (Debian 12 / 13)"] --> B
-    B --> FIT["单包 FIT .itb (49-55 MiB): Image.gz + DTB + initramfs + SquashFS"]
+    S["suites/ (Debian 12 bookworm)"] --> B
+    B --> FIT["单包 FIT .itb (48-51 MiB): Image.gz + DTB + initramfs + SquashFS"]
     FIT --> Q["verify qemu (256 MiB nandsim)"]
     FIT --> U["uboot-an758x (ubi0:fit 原子切换)"]
 ```
@@ -89,11 +89,11 @@ flowchart LR
 仓库内置多架构 [Dockerfile](Dockerfile)（同时支持 `linux/amd64` 与 Apple Silicon `linux/arm64`）与包装脚本 [docker-build.sh](tools/docker-build.sh)，仅依赖纯 C 交叉编译工具链（`gcc-aarch64-linux-gnu`，**零 Rust/Cargo 与 `g++` 依赖**）、`mmdebstrap`、`qemu-user-static`（`binfmt_misc`）与 `qemu-system-aarch64`。`--privileged` 仅用于容器内 `arm64` chroot 挂载与自动注册 `binfmt_misc`，退出时自动恢复 `out/` 等产物属主：
 
 ```bash
-# 一键构建全部 6 个生产 FIT (.itb) 固件包（首次自动构建镜像）
+# 一键构建全部 3 个生产 FIT (.itb) 固件包（首次自动构建镜像）
 ./tools/docker-build.sh build-all
 
 # 仅构建指定板型与发行版（可选加 DROS_VERIFY_QEMU=1 自动跑完 QEMU 验收）
-DROS_BOARDS=fiberhome_hg5382a DROS_SUITES=trixie ./tools/docker-build.sh build-all
+DROS_BOARDS=fiberhome_hg5382a DROS_SUITES=bookworm ./tools/docker-build.sh build-all
 
 # 在容器内执行单步命令或进入交互终端
 ./tools/docker-build.sh python3 -m dros_build validate
@@ -124,12 +124,12 @@ PYTHONPATH=tools python3 -m dros_build matrix list --json
 # 构建内核、纯 C11 用户态 .deb 与目标 FIT .itb 镜像
 PYTHONPATH=tools python3 -m dros_build build kernel --kernel-stream 6.18
 PYTHONPATH=tools python3 -m dros_build build packages --out-dir build/debs/userspace
-PYTHONPATH=tools python3 -m dros_build build image --board fiberhome_hg5382a --suite trixie --kernel-stream 6.18
+PYTHONPATH=tools python3 -m dros_build build image --board fiberhome_hg5382a --suite bookworm --kernel-stream 6.18
 
 # 运行宿主机 C11 ASan/UBSan 单测与端到端 QEMU 验收
 make -C packages/pon-userspace test-asan
 PYTHONPATH=tools python3 -m dros_build verify qemu \
-  --image out/dros-trixie-6.18-fiberhome_hg5382a.itb \
+  --image out/dros-bookworm-6.18-fiberhome_hg5382a.itb \
   --kernel build/kernel/artifacts/Image \
   --json
 ```
@@ -138,15 +138,20 @@ PYTHONPATH=tools python3 -m dros_build verify qemu \
 
 ### 自动发行流水线（GitHub Release）
 
-推送 `v*` SemVer 标签或手动触发 [`.github/workflows/release.yml`](.github/workflows/release.yml) 即可自动执行 **Gate 1–4 全链路构建与 QEMU 验收**，并发布包含 6 个 `.itb` 固件、`dros-debs-<tag>-arm64.tar.gz`、`release-manifest.json` 与 `SHA256SUMS` 的 GitHub Release：
+推送 `v*` 标签或手动触发 [`.github/workflows/release.yml`](.github/workflows/release.yml) 即可自动执行 **Gate 1–4 全链路构建与 QEMU 验收**，自动解析 Debian 点版本与锁定内核版本生成复合版本号（有版本：`v0.1.0-deb12.15-k6.18.71`；无版本：`latest-deb12.15-k6.18.71`，复用单个滚动 `latest` Tag），并发布带完整版本号的 3 个 `dros-<version>-<board>.itb` 固件、`dros-debs-<version>-arm64.tar.gz`、`release-manifest.json` 与 `SHA256SUMS`：
 
 ```bash
-# 正式版 (vX.Y.Z) 或预发布版 (vX.Y.Z-rc1)
+# 查看当前复合版本号（不传 --version 时输出 latest-deb<deb>-k<kern>）
+PYTHONPATH=tools python3 -m dros_build release tag --version v0.1.0
+PYTHONPATH=tools python3 -m dros_build release tag
+
+# 推送完整复合 Tag（校验上游版本）或简短 Tag（CI 自动扩写复合 Tag 并清理远端临时简短 Tag）
 git tag v0.1.0 && git push origin v0.1.0
 
 # 本地汇总已构建产物并校验完整性（同 CI publish-release 逻辑）
+LABEL="$(PYTHONPATH=tools python3 -m dros_build release tag --version v0.1.0)"
 PYTHONPATH=tools python3 -m dros_build release prepare \
-  --tag v0.1.0 --images-dir out \
+  --tag "$LABEL" --version-label "$LABEL" --images-dir out \
   --kernel-deb-dir build/debs/kernel \
   --userspace-deb-dir build/debs/userspace \
   --out-dir release-out
@@ -207,9 +212,9 @@ capabilities:
 ```bash
 PYTHONPATH=tools python3 -m dros_build validate
 PYTHONPATH=tools python3 -m dros_build board show <new_board_id>
-PYTHONPATH=tools python3 -m dros_build build image --board <new_board_id> --suite trixie --kernel-stream 6.18
+PYTHONPATH=tools python3 -m dros_build build image --board <new_board_id> --suite bookworm --kernel-stream 6.18
 PYTHONPATH=tools python3 -m dros_build verify qemu \
-  --image out/dros-trixie-6.18-<new_board_id>.itb \
+  --image out/dros-bookworm-6.18-<new_board_id>.itb \
   --kernel build/kernel/artifacts/Image \
   --json
 ```
@@ -228,7 +233,7 @@ PYTHONPATH=tools python3 -m dros_build verify qemu \
 | 上游标识 | 来源 / 分支 | 锁定版本 / Commit | 用途说明 |
 | :--- | :--- | :--- | :--- |
 | `linux-6.18` | [kernel.org `linux-6.18.y`](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git) (`longterm`) | `6.18.71` | 主力 LTS 内核基线（默认 `latest-lts`，忽略非 LTS `stable`/`mainline`；预留 `linux-next-lts`） |
-| `Debian` | [deb.debian.org](https://deb.debian.org/debian) / `security.debian.org` (`arm64`) | Debian 13 `trixie` / 12 `bookworm` | 原生 `glibc` + `systemd` + `apt`/`dpkg` 用户态基底（`stable-and-lts`） |
+| `Debian` | [deb.debian.org](https://deb.debian.org/debian) / `security.debian.org` (`arm64`) | Debian 12 `bookworm` | 原生 `glibc` + `systemd` + `apt`/`dpkg` 用户态基底（`lts`） |
 | `openwrt` | [openwrt/openwrt](https://github.com/openwrt/openwrt) (`main`) | `40216cca3332`（`2026-12-28`） | 通用 6.18 补丁与基础 AN7581 SoC 补丁/DTS 直接上游（`44` 通用 + `153` Airoha 补丁，`6` 共享 DTS） |
 | `airoha-mt76` | [openwrt/mt76](https://github.com/openwrt/mt76) (`master`) | `467ae2e3f190`（`2026-10-08`） | 官方 `openwrt/mt76` + 本地 `18` 枚补丁（`17` 个 MT7916 NPU/WED + 6.18 `mac80211` 兼容） |
 | `linux-firmware` | [kernel.org `linux-firmware.git`](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git) (`release-tag`) | `20261224` / `6569e83cfaab` | 按 `YYYYMMDD` 发版 Tag 追踪：EN7581 NPU 基础固件与 MT7916 固件（逐文件 SHA256 校验） |

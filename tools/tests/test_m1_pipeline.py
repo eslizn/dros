@@ -127,13 +127,13 @@ def test_cli_parses_all_m1_subcommands() -> None:
             "--board",
             "fiberhome_hg5382a",
             "--suite",
-            "trixie",
+            "bookworm",
             "--no-sudo",
         ]
     )
     assert ns.build_cmd == "image"
     assert ns.board == "fiberhome_hg5382a"
-    assert ns.suite == "trixie"
+    assert ns.suite == "bookworm"
     assert ns.no_sudo is True
 
 
@@ -369,7 +369,7 @@ def test_script_deb_builders_produce_valid_debs(tmp_path: Path) -> None:
 
 def test_rootfs_package_selection_and_hooks(tmp_path: Path) -> None:
     boards = load_all_boards(REPO_ROOT)
-    suite_cfg = _load_suite_yaml(REPO_ROOT, "trixie")
+    suite_cfg = _load_suite_yaml(REPO_ROOT, "bookworm")
     k_debs = tmp_path / "k"
     u_debs = tmp_path / "u"
     k_debs.mkdir()
@@ -437,7 +437,7 @@ def test_rootfs_package_selection_and_hooks(tmp_path: Path) -> None:
         REPO_ROOT,
         boards["fiberhome_hg5585f-ct"],
         kernel_release=krel,
-        image_id="trixie-6.18-hg5585f-ct-test",
+        image_id="bookworm-6.18-hg5585f-ct-test",
         hostname="fiberhome-hg5585f-ct",
         local_debs=local_wifi,
         extracted_initramfs=tmp_path / "initrd.cpio.xz",
@@ -452,7 +452,7 @@ def test_rootfs_package_selection_and_hooks(tmp_path: Path) -> None:
         REPO_ROOT,
         boards["fiberhome_hg5382a"],
         kernel_release=krel,
-        image_id="trixie-6.18-hg5382a-test",
+        image_id="bookworm-6.18-hg5382a-test",
         hostname="fiberhome-hg5382a",
         local_debs=local_wired,
         extracted_initramfs=tmp_path / "initrd.cpio.xz",
@@ -838,7 +838,7 @@ def test_docker_environment_files_and_root_nosudo_detection(tmp_path: Path) -> N
         build_board_image(
             repo_copy,
             "fiberhome_hg5382a",
-            "trixie",
+            "bookworm",
             kernel_artifacts_dir=k_art,
             kernel_deb_dir=k_debs,
             userspace_deb_dir=u_debs,
@@ -978,6 +978,31 @@ def test_build_pon_userspace_deb_with_host_gcc(tmp_path: Path) -> None:
         assert expected in contents
     assert "airoha-pond" not in contents
     assert "/etc/airoha-pon" not in contents
+
+    from dros_build.packages_deb import verify_max_glibc_version
+
+    for src_root in (
+        REPO_ROOT / "packages" / "pon-userspace" / "src",
+        REPO_ROOT / "packages" / "router-buttons" / "src",
+    ):
+        for c_file in src_root.rglob("*.c"):
+            assert "_GNU_SOURCE" not in c_file.read_text(encoding="utf-8"), (
+                f"_GNU_SOURCE risks GLIBC_2.38 __isoc23_* on Ubuntu 24.04: {c_file}"
+            )
+
+    fake_proc = subprocess.CompletedProcess(
+        args=["readelf"],
+        returncode=0,
+        stdout="12: 00000000 0 FUNC GLOBAL DEFAULT UND __isoc23_strtoul@GLIBC_2.38 (3)\n",
+        stderr="",
+    )
+    with patch("dros_build.packages_deb.subprocess.run", return_value=fake_proc):
+        with pytest.raises(RuntimeError, match="GLIBC_2.38"):
+            verify_max_glibc_version(tmp_path / "pond")
+
+    zram_cfg = REPO_ROOT / "features" / "router-core" / "rootfs" / "etc" / "default" / "zramswap"
+    assert zram_cfg.is_file()
+    assert "ALGO=zstd" in zram_cfg.read_text(encoding="utf-8").splitlines()
 
 
 def test_build_router_buttons_deb_with_host_gcc(tmp_path: Path) -> None:
@@ -1278,7 +1303,7 @@ def test_sync_detects_already_applied_patch_and_kmod_manifest_sync(tmp_path: Pat
 
 def test_select_board_packages_fails_fast_on_missing_local_deb(tmp_path: Path) -> None:
     boards = load_all_boards(REPO_ROOT)
-    suite_cfg = _load_suite_yaml(REPO_ROOT, "trixie")
+    suite_cfg = _load_suite_yaml(REPO_ROOT, "bookworm")
     k_debs = tmp_path / "k"
     u_debs = tmp_path / "u"
     k_debs.mkdir()
@@ -1465,11 +1490,107 @@ def test_networkd_resolvconf_syncs_dns_and_respects_ppp_or_manual(tmp_path: Path
     subprocess.run(["/bin/sh", str(script)], env=env, check=True)
     assert resolv_file.read_text(encoding="utf-8") == ppp_txt
 
+    # Realistic Debian 0000usepeerdns state: no "# PPP:" header, active ppp0 + backup file.
+    usepeerdns_txt = (
+        "nameserver 202.96.128.86\n"
+        "# Managed by networkd-resolvconf from /run/systemd/netif/state.\n"
+    )
+    backup_file = tmp_path / "resolv.conf.pppd-backup.ppp0"
+    sys_net = tmp_path / "sys-net"
+    (sys_net / "ppp0").mkdir(parents=True)
+    backup_file.write_text("# Managed by networkd-resolvconf from /run/systemd/netif/state.\n")
+    resolv_file.write_text(usepeerdns_txt, encoding="utf-8")
+    empty_state = tmp_path / "state-empty"
+    empty_state.write_text("OPER_STATE=degraded\nDNS=\n", encoding="utf-8")
+    env_active_ppp = {
+        **os.environ,
+        "NETWORKD_STATE_FILE": str(empty_state),
+        "RESOLV_CONF_FILE": str(resolv_file),
+        "SYS_CLASS_NET_DIR": str(sys_net),
+    }
+    subprocess.run(["/bin/sh", str(script)], env=env_active_ppp, check=True)
+    assert resolv_file.read_text(encoding="utf-8") == usepeerdns_txt
+    assert backup_file.is_file()
+
+    # Stale backup left after hard power loss (ppp0 absent) must be cleaned up and resynced.
+    (sys_net / "ppp0").rmdir()
+    env_stale_ppp = {
+        **os.environ,
+        "NETWORKD_STATE_FILE": str(state_file),
+        "RESOLV_CONF_FILE": str(resolv_file),
+        "SYS_CLASS_NET_DIR": str(sys_net),
+    }
+    subprocess.run(["/bin/sh", str(script)], env=env_stale_ppp, check=True)
+    assert not backup_file.exists()
+    recovered = resolv_file.read_text(encoding="utf-8")
+    assert "nameserver 223.5.5.5\n" in recovered
+    assert "nameserver 2400:3200::1\n" in recovered
+
     # Manual user resolv.conf without managed marker must not be clobbered.
     manual_txt = "nameserver 1.1.1.1\n"
     resolv_file.write_text(manual_txt, encoding="utf-8")
-    subprocess.run(["/bin/sh", str(script)], env=env, check=True)
+    subprocess.run(["/bin/sh", str(script)], env=env_stale_ppp, check=True)
     assert resolv_file.read_text(encoding="utf-8") == manual_txt
+
+
+def test_wan_pppoe_templates_and_ipv6_pd_config() -> None:
+    rc_root = REPO_ROOT / "features/router-core/rootfs"
+    pc_root = REPO_ROOT / "features/pon-core/rootfs"
+
+    # Keep router-core active config strictly free of PON-specific device/service names.
+    for path in rc_root.rglob("*"):
+        if path.is_file():
+            non_comments = "\n".join(
+                line
+                for line in path.read_text(encoding="utf-8").splitlines()
+                if not line.lstrip().startswith("#")
+            )
+            assert "pon0" not in non_comments, f"unexpected pon0 reference in {path}"
+            assert "pond" not in non_comments, f"unexpected pond reference in {path}"
+
+    ppp_unit = (rc_root / "usr/lib/systemd/system/ppp@.service").read_text(encoding="utf-8")
+    assert "ExecStart=/usr/sbin/pppd call %I nodetach" in ppp_unit
+    assert "Restart=always" in ppp_unit
+    assert "ConditionFileNotEmpty=/etc/ppp/peers/%I" in ppp_unit
+
+    pon_dropin = (pc_root / "usr/lib/systemd/system/ppp@.service.d/10-pon.conf").read_text(
+        encoding="utf-8"
+    )
+    assert "After=pond@line0.service" in pon_dropin
+
+    provider_ex = (rc_root / "etc/ppp/peers/provider.example").read_text(encoding="utf-8")
+    for token in ("noauth", "plugin pppoe.so", "nic-wan", "usepeerdns", "+ipv6"):
+        assert token in provider_ex
+
+    ip_down_hook = rc_root / "etc/ppp/ip-down.d/99-networkd-resolvconf"
+    assert ip_down_hook.is_file()
+    assert ip_down_hook.stat().st_mode & 0o111
+
+    for rel in (
+        "etc/systemd/network/20-pon0-vlan.conf.example",
+        "etc/systemd/network/30-pon0.41.netdev.example",
+        "etc/systemd/network/31-pon0.41.network.example",
+    ):
+        assert (pc_root / rel).is_file()
+    assert not (pc_root / "etc/systemd/network/20-pon0.network.d").exists()
+
+    br_lan = (rc_root / "etc/systemd/network/25-br-lan.network").read_text(encoding="utf-8")
+    assert "DHCPPrefixDelegation=yes" in br_lan
+
+    ppp_v6 = (rc_root / "etc/systemd/network/30-ppp-ipv6.network").read_text(encoding="utf-8")
+    for token in (
+        "Name=ppp*",
+        "RequiredForOnline=no",
+        "KeepConfiguration=yes",
+        "DHCP=ipv6",
+        "IPv6AcceptRA=yes",
+        "WithoutRA=solicit",
+        "DHCPv6Client=always",
+    ):
+        assert token in ppp_v6
+
+    nft_txt = (rc_root / "etc/nftables.conf").read_text(encoding="utf-8")
+    assert "ip6 daddr fe80::/10 udp sport 547 udp dport 546 accept" in nft_txt
 
 
 def test_optional_router_kconfig_symbols_preserved_against_defconfig_trim(

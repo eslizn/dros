@@ -1,0 +1,7 @@
+# Copy to /etc/systemd/network/30-pon0.41.netdev (adjust Name= and Id= to your ISP Internet VLAN).
+[NetDev]
+Name=pon0.41
+Kind=vlan
+
+[VLAN]
+Id=41

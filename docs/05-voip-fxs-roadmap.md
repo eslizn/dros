@@ -49,7 +49,7 @@
 
 不采用动辄 15~25 MiB 的 Asterisk，DROS 的可选 `features/voip-fxs-pcm` Feature 选用 Debian 官方仓库原生的模块化 SIP 终端 **`baresip-core`**：
 
-- **体积优势**：压缩体积仅约 **~1.5 MiB**，即使在 `HG5585F` 上叠加后整包 `.itb` 仍控制在 Bookworm `~52.2 MiB` / Trixie `~56.3 MiB`（均低于 `58 MiB` 红线）。
+- **体积优势**：压缩体积仅约 **~1.5 MiB**，即使在 `HG5585F` 上叠加后整包 `.itb` 仍控制在 Bookworm `~52.2 MiB`（低于 `58 MiB` 红线）。
 - **标准 FHS 路径**：配置位于 `/etc/baresip/`（`config`、`accounts`、`modules`）。
 - **音频与信令对接**：
   - 媒体后端直接采用 `alsa` 模块（G.711 A-law/μ-law、G.722）；

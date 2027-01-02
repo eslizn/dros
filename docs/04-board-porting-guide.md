@@ -104,8 +104,8 @@ capabilities:
    ```bash
    PYTHONPATH=tools python3 -m dros_build validate
    PYTHONPATH=tools python3 -m dros_build board show <new_board_id>
-   PYTHONPATH=tools python3 -m dros_build build image --board <new_board_id> --suite trixie --kernel-stream 6.18
-   PYTHONPATH=tools python3 -m dros_build verify qemu --image out/dros-trixie-6.18-<new_board_id>.itb --kernel build/kernel/artifacts/Image --json
+   PYTHONPATH=tools python3 -m dros_build build image --board <new_board_id> --suite bookworm --kernel-stream 6.18
+   PYTHONPATH=tools python3 -m dros_build verify qemu --image out/dros-bookworm-6.18-<new_board_id>.itb --kernel build/kernel/artifacts/Image --json
    ```
 
 ### 场景 B：新增异构 PON SoC 平台（如 `AN7583`、`RTL9617C`）

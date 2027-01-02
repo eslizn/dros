@@ -1437,7 +1437,7 @@ def configure_kernel_tracking(
         policy["kernel_channel"] = channel
     policy.setdefault("kernel_channel", "latest-lts")
     policy.setdefault("releases_feed_url", DEFAULT_RELEASES_FEED_URL)
-    policy.setdefault("debian_channel", "stable-and-lts")
+    policy.setdefault("debian_channel", "lts")
 
     if clear_stream:
         policy["target_stream"] = None

@@ -7,19 +7,19 @@
 DROS 构建矩阵定义为 **`Kernel Stream × Debian Suite × Board`**，利用 Linux 内核 ABI 稳定性实现跨发行版内核产物共享：
 
 ```text
-                        Debian 13 (trixie)              Debian 12 (bookworm)
-                    +-------------------------------+-------------------------------+
-Linux 6.18 LTS      | [Tier-1 Enabled]              | [Tier-1 Enabled]              |
-(linux-6.18.y)      | 复用同一份 6.18 kernel .deb   | 复用同一份 6.18 kernel .deb   |
-                    +-------------------------------+-------------------------------+
-Next Annual LTS     | [Tier-2 Slot: enabled=false]  | [Tier-2 Slot: enabled=false]  |
-(e.g. linux-7.x.y)  | 未来官方发布新 LTS 后一键启用 | 复用同一份 next-lts .deb      |
-                    +-------------------------------+-------------------------------+
+                        Debian 12 (bookworm)
+                    +-------------------------------+
+Linux 6.18 LTS      | [Tier-1 Enabled]              |
+(linux-6.18.y)      | 复用同一份 6.18 kernel .deb   |
+                    +-------------------------------+
+Next Annual LTS     | [Tier-2 Slot: enabled=false]  |
+(e.g. linux-7.x.y)  | 未来官方发布新 LTS 后一键启用 |
+                    +-------------------------------+
 ```
 
-- **去重收益**：当前激活 `6.18` × (`trixie`, `bookworm`) × 3 款机型共 **6 个固件镜像任务**，但仅需执行 **1 次** `airoha/an7581 @ 6.18` 内核与树外驱动 `.deb` 编译任务；未来开启 `next-lts` 后也仅需 **2 次**内核编译支撑 12 个镜像。
+- **去重收益**：当前激活 `6.18` × `bookworm` × 3 款机型共 **3 个固件镜像任务**，但仅需执行 **1 次** `airoha/an7581 @ 6.18` 内核与树外驱动 `.deb` 编译任务；未来开启 `next-lts` 后也仅需 **2 次**内核编译支撑 6 个镜像。
 - **为什么不向后回移 `Linux 6.12 LTS`？**
-  Airoha AN7581 的核心子系统（`airoha_npu`、`airoha_ppe` 硬件流表卸载、`pcs-airoha`、`en7581-nfc` 并行 NAND、`an7581-usb-phy`、`an7581-pcm`）在 `6.15–6.18+` 才陆续合入主线，且 `openwrt/mt76`（含 AN7581 NPU/WED 补丁集）依赖较新的 `mac80211`/`page_pool` API。反向回移到 `6.12` 需要维护数万行高冲突补丁，风险与收益严重失衡；而 Debian Bookworm/Trixie 用户态均良好兼容 6.18+ 内核。因此流水线保留**完整的双内核扩展架构**，但采取**向前追踪（`6.18 LTS` + `next-lts` 预留槽）**策略。
+  Airoha AN7581 的核心子系统（`airoha_npu`、`airoha_ppe` 硬件流表卸载、`pcs-airoha`、`en7581-nfc` 并行 NAND、`an7581-usb-phy`、`an7581-pcm`）在 `6.15–6.18+` 才陆续合入主线，且 `openwrt/mt76`（含 AN7581 NPU/WED 补丁集）依赖较新的 `mac80211`/`page_pool` API。反向回移到 `6.12` 需要维护数万行高冲突补丁，风险与收益严重失衡；而 Debian 12 (`bookworm`) 用户态良好兼容 6.18+ 内核。因此流水线保留**完整的双内核扩展架构**，但采取**向前追踪（`6.18 LTS` + `next-lts` 预留槽）**策略。
 
 ---
 

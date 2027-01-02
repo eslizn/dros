@@ -1,0 +1,7 @@
+#!/bin/sh
+# Refresh /etc/resolv.conf from active systemd-networkd links (e.g. backup WAN)
+# after 0000usepeerdns restores the pre-PPP backup on PPP disconnect.
+if [ -x /usr/libexec/networkd-resolvconf ]; then
+	/usr/libexec/networkd-resolvconf || true
+fi
+exit 0

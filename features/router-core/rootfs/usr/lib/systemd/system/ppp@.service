@@ -1,0 +1,17 @@
+[Unit]
+Description=PPP link (%I)
+Documentation=man:pppd(8)
+Wants=systemd-networkd.service
+After=network-pre.target systemd-networkd.service
+Before=network-online.target
+ConditionFileNotEmpty=/etc/ppp/peers/%I
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/pppd call %I nodetach
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

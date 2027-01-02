@@ -6,10 +6,10 @@
 
 Upstream-faithful, minimalist Debian (`arm64`) OS for routers and 10G xPON ONUs
 
-[![Debian](https://img.shields.io/badge/Debian-12%20Bookworm%20%7C%2013%20Trixie-A81D33?style=flat-square&logo=debian&logoColor=white)](suites/)
+[![Debian](https://img.shields.io/badge/Debian-12%20Bookworm-A81D33?style=flat-square&logo=debian&logoColor=white)](suites/)
 [![Linux LTS](https://img.shields.io/badge/Linux%20LTS-6.18.71-FCC624?style=flat-square&logo=linux&logoColor=black)](upstreams.lock.yaml)
 [![Arch](https://img.shields.io/badge/Arch-ARM64-0091BD?style=flat-square&logo=arm&logoColor=white)](#supported-devices)
-[![FIT Image](https://img.shields.io/badge/FIT%20Image-49--55%20MiB%20(%E2%89%A458%20MiB)-2EA44F?style=flat-square)](#supported-devices)
+[![FIT Image](https://img.shields.io/badge/FIT%20Image-48--51%20MiB%20(%E2%89%A458%20MiB)-2EA44F?style=flat-square)](#supported-devices)
 [![Target Python](https://img.shields.io/badge/Target%20Python-Zero-3776AB?style=flat-square)](#key-capabilities)
 [![Bootloader](https://img.shields.io/badge/Bootloader-uboot--an758x-555555?style=flat-square)](https://github.com/pbs05/uboot-an758x)
 
@@ -21,7 +21,7 @@ Upstream-faithful, minimalist Debian (`arm64`) OS for routers and 10G xPON ONUs
 
 ---
 
-DROS builds on official Debian (Debian 12 `bookworm` and Debian 13 `trixie`), preserving full `glibc`, `systemd` (PID 1), `apt`/`dpkg`, standard `initramfs-tools`, and `openssh-server` inside a power-cut-safe `49–55 MiB` single External-Data FIT (`.itb`) image. It delivers native 10G xPON access, hardware flow offloading, full-payload-verified live upgrades with instant atomic rollback, and seamless compatibility with [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x).
+DROS builds on official Debian 12 (`bookworm` LTS), preserving full `glibc`, `systemd` (PID 1), `apt`/`dpkg`, standard `initramfs-tools`, and `openssh-server` inside a power-cut-safe `48–51 MiB` single External-Data FIT (`.itb`) image. It delivers native 10G xPON access, hardware flow offloading, full-payload-verified live upgrades with instant atomic rollback, and seamless compatibility with [pbs05/uboot-an758x](https://github.com/pbs05/uboot-an758x).
 
 > [!IMPORTANT]
 > **First-login security notice:** Prefer injecting `SSH_AUTHORIZED_KEYS` at build time. Otherwise connect over an isolated direct LAN link with `ssh -tt root@192.168.1.1` — the initial `root` password is empty and requires an immediate change on first login. Anyone on the LAN can race to claim first login.
@@ -35,9 +35,9 @@ DROS builds on official Debian (Debian 12 `bookworm` and Debian 13 `trixie`), pr
 | **Authentic Debian** | Zero proprietary config directories (no `/etc/dros/`, `/etc/config/`, or `/etc/board.json`). Every subsystem uses standard Debian `/etc` paths, online `apt install` works out of the box, and target images ship zero Python. |
 | **Generic Pure-C11 10G xPON** | Split into vendor-neutral `pon-core` (pure-C11 `pon-userspace`: `pond` + `ponctl`, `XG-PON` / `XGS-PON` / `10G-EPON`, zero Rust/Cargo) and hardware adapter `pon-airoha-xpon` (`requires: [pon-core]`, internalized GPL-2.0 `airoha-pon-modules`). Uses standard INI `/etc/pon/pon.conf` with 3-tier identity defaults; pure-Ethernet boards stay free of PON coupling. |
 | **Wire-Speed Hardware Offload** | `nftables` `flowtable` (`flags offload`) drives Airoha NPU PPE (wired) and MT7916 Wi-Fi 6 WED (wireless, via official `openwrt/mt76` + 18 local patches). Wired and wireless NPU firmware packages are strictly isolated per board to prevent boot crashes. |
-| **Flash-Friendly & Atomic Upgrades** | `49–55 MiB` External-Data FIT `.itb` (mainline `ubiblock` + read-only SquashFS XZ ARM BCJ) paired with `UBIFS zstd` OverlayFS, volatile RAM journal, and `zram` to minimize NAND wear. First boot automatically reserves a `64 MiB` staging area, enabling SHA-256 readback-verified `fit-sysupgrade`, one-command `--rollback`, cross-version config preservation, and `apt-restore-packages`. |
+| **Flash-Friendly & Atomic Upgrades** | `48–51 MiB` External-Data FIT `.itb` (mainline `ubiblock` + read-only SquashFS XZ ARM BCJ) paired with `UBIFS zstd` OverlayFS, volatile RAM journal, and `zram` to minimize NAND wear. First boot automatically reserves a `64 MiB` staging area, enabling SHA-256 readback-verified `fit-sysupgrade`, one-command `--rollback`, cross-version config preservation, and `apt-restore-packages`. |
 | **Out-of-the-Box Routing & Safe Defaults** | `systemd-networkd` manages LAN DHCPv4 and IPv6 RA while `dnsmasq-base` serves DNS-only caching/forwarding on `br-lan` / `lo` port 53 with automatic upstream DNS sync. Ships modular `WireGuard`, USB Ethernet / 4G-5G tethering backup WAN, and `FAT`/`exFAT`/`NTFS3`; Wi-Fi 6 radios stay off by default with dual-band `hostapd` templates. |
-| **Multi-Suite Matrix & Automated Verification** | Tracks the **latest active Linux LTS (`longterm`)** by default (automatically ignoring non-LTS `stable`/`mainline` releases), sharing one LTS kernel `.deb` across `bookworm` and `trixie` with a 3-layer zero-fuzz patch queue, host ASan/UBSan C11 tests, and automated `verify qemu` (`256 MiB nandsim`). |
+| **LTS Kernel Matrix & Automated Verification** | Built on Debian 12 `bookworm`, tracking the **latest active Linux LTS (`longterm`)** by default (automatically ignoring non-LTS `stable`/`mainline` releases), sharing one LTS kernel `.deb` across all boards on the SoC with a 3-layer zero-fuzz patch queue, host ASan/UBSan C11 tests, and automated `verify qemu` (`256 MiB nandsim`). |
 
 ---
 
@@ -45,9 +45,9 @@ DROS builds on official Debian (Debian 12 `bookworm` and Debian 13 `trixie`), pr
 
 | Board ID | Model | SoC / RAM / Flash | Wired Ports | Wi-Fi 6 / USB 3.0 | xPON | Measured `.itb` (`≤ 58 MiB`) |
 | :--- | :--- | :--- | :--- | :---: | :---: | :--- |
-| `fiberhome_hg5382a` | FiberHome HG5382A | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | — | ✅ | Bookworm `49.1 MiB` / Trixie `53.3 MiB` |
-| `fiberhome_hg5585f-ct` | FiberHome HG5585F (CT) | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | ✅ MT7916D + USB 3.0 | ✅ | Bookworm `50.8 MiB` / Trixie `54.9 MiB` |
-| `fiberhome_hg5585f-cu` | FiberHome HG5585F (CU) | AN7581 / 512M / 256M PNAND | `lan1..4` 1G | ✅ MT7916D + USB 3.0 | ✅ | Bookworm `50.8 MiB` / Trixie `54.9 MiB` |
+| `fiberhome_hg5382a` | FiberHome HG5382A | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | — | ✅ | Bookworm `48.21 MiB` |
+| `fiberhome_hg5585f-ct` | FiberHome HG5585F (CT) | AN7581 / 512M / 256M PNAND | `lan1` 2.5G + `lan2..4` 1G | ✅ MT7916D + USB 3.0 | ✅ | Bookworm `50.73 MiB` |
+| `fiberhome_hg5585f-cu` | FiberHome HG5585F (CU) | AN7581 / 512M / 256M PNAND | `lan1..4` 1G | ✅ MT7916D + USB 3.0 | ✅ | Bookworm `50.73 MiB` |
 
 > [!TIP]
 > Always back up full stock flash and the `factory` partition before flashing. See [07. Flashing, Daily Operations & Rollback Guide](docs/en/07-flashing-and-operations.md) for conversion, `uboot-an758x` Web Recovery, upgrades, and rollbacks.
@@ -61,8 +61,8 @@ flowchart LR
     T["targets/ (SoC BSP)"] --> B["dros_build pipeline"]
     F["features/ (capability modules)"] --> B
     P["boards/ (board YAML profiles)"] --> B
-    S["suites/ (Debian 12 / 13)"] --> B
-    B --> FIT["Single FIT .itb (49-55 MiB): Image.gz + DTB + initramfs + SquashFS"]
+    S["suites/ (Debian 12 bookworm)"] --> B
+    B --> FIT["Single FIT .itb (48-51 MiB): Image.gz + DTB + initramfs + SquashFS"]
     FIT --> Q["verify qemu (256 MiB nandsim)"]
     FIT --> U["uboot-an758x (atomic ubi0:fit swap)"]
 ```
@@ -89,11 +89,11 @@ flowchart LR
 The repository includes a multi-arch [Dockerfile](Dockerfile) (`linux/amd64` and Apple Silicon `linux/arm64`) and wrapper script [docker-build.sh](tools/docker-build.sh) bundling only the pure-C cross-compiler (`gcc-aarch64-linux-gnu`, **zero Rust/Cargo or `g++` dependencies**), `mmdebstrap`, `qemu-user-static` (`binfmt_misc`), and `qemu-system-aarch64`. `--privileged` is used only for `arm64` chroot mounts and `binfmt_misc` registration; the entrypoint restores `out/` ownership back to your host UID:GID on exit:
 
 ```bash
-# Build all 6 production FIT (.itb) images (auto-builds the builder image on first run)
+# Build all 3 production FIT (.itb) images (auto-builds the builder image on first run)
 ./tools/docker-build.sh build-all
 
 # Build a single board/suite (set DROS_VERIFY_QEMU=1 to run QEMU verification after build)
-DROS_BOARDS=fiberhome_hg5382a DROS_SUITES=trixie ./tools/docker-build.sh build-all
+DROS_BOARDS=fiberhome_hg5382a DROS_SUITES=bookworm ./tools/docker-build.sh build-all
 
 # Run a single step or open an interactive shell inside the container
 ./tools/docker-build.sh python3 -m dros_build validate
@@ -124,12 +124,12 @@ PYTHONPATH=tools python3 -m dros_build matrix list --json
 # Build kernel, pure-C11 userspace .debs, and a target FIT .itb image
 PYTHONPATH=tools python3 -m dros_build build kernel --kernel-stream 6.18
 PYTHONPATH=tools python3 -m dros_build build packages --out-dir build/debs/userspace
-PYTHONPATH=tools python3 -m dros_build build image --board fiberhome_hg5382a --suite trixie --kernel-stream 6.18
+PYTHONPATH=tools python3 -m dros_build build image --board fiberhome_hg5382a --suite bookworm --kernel-stream 6.18
 
 # Run host C11 ASan/UBSan tests and end-to-end QEMU verification
 make -C packages/pon-userspace test-asan
 PYTHONPATH=tools python3 -m dros_build verify qemu \
-  --image out/dros-trixie-6.18-fiberhome_hg5382a.itb \
+  --image out/dros-bookworm-6.18-fiberhome_hg5382a.itb \
   --kernel build/kernel/artifacts/Image \
   --json
 ```
@@ -138,15 +138,20 @@ PYTHONPATH=tools python3 -m dros_build verify qemu \
 
 ### Automated Releases (GitHub Releases)
 
-Push a `v*` SemVer tag or run [`.github/workflows/release.yml`](.github/workflows/release.yml) manually to execute **Gate 1–4 full-matrix builds and QEMU verification**, publishing a GitHub Release with all 6 `.itb` images, `dros-debs-<tag>-arm64.tar.gz`, `release-manifest.json`, and `SHA256SUMS`:
+Push a `v*` tag or run [`.github/workflows/release.yml`](.github/workflows/release.yml) manually to execute **Gate 1–4 full-matrix builds and QEMU verification**. CI resolves the live Debian point release and locked Linux LTS kernel version into a composite label (versioned: `v0.1.0-deb12.15-k6.18.71`; untagged: `latest-deb12.15-k6.18.71` under the single rolling `latest` tag), publishing 3 versioned `dros-<version>-<board>.itb` images, `dros-debs-<version>-arm64.tar.gz`, `release-manifest.json`, and `SHA256SUMS`:
 
 ```bash
-# Formal release (vX.Y.Z) or pre-release (vX.Y.Z-rc1)
+# Preview the composite version label (omit --version for latest-deb<deb>-k<kern>)
+PYTHONPATH=tools python3 -m dros_build release tag --version v0.1.0
+PYTHONPATH=tools python3 -m dros_build release tag
+
+# Push either a full composite tag (verified against upstream) or a short tag (auto-expanded & cleaned up)
 git tag v0.1.0 && git push origin v0.1.0
 
 # Assemble and verify release artifacts locally (same logic as CI publish-release)
+LABEL="$(PYTHONPATH=tools python3 -m dros_build release tag --version v0.1.0)"
 PYTHONPATH=tools python3 -m dros_build release prepare \
-  --tag v0.1.0 --images-dir out \
+  --tag "$LABEL" --version-label "$LABEL" --images-dir out \
   --kernel-deb-dir build/debs/kernel \
   --userspace-deb-dir build/debs/userspace \
   --out-dir release-out
@@ -207,9 +212,9 @@ capabilities:
 ```bash
 PYTHONPATH=tools python3 -m dros_build validate
 PYTHONPATH=tools python3 -m dros_build board show <new_board_id>
-PYTHONPATH=tools python3 -m dros_build build image --board <new_board_id> --suite trixie --kernel-stream 6.18
+PYTHONPATH=tools python3 -m dros_build build image --board <new_board_id> --suite bookworm --kernel-stream 6.18
 PYTHONPATH=tools python3 -m dros_build verify qemu \
-  --image out/dros-trixie-6.18-<new_board_id>.itb \
+  --image out/dros-bookworm-6.18-<new_board_id>.itb \
   --kernel build/kernel/artifacts/Image \
   --json
 ```
@@ -228,7 +233,7 @@ All external upstream repositories, source tarballs, and firmware blobs point di
 | Upstream ID | Source / Branch | Locked Version / Commit | Role |
 | :--- | :--- | :--- | :--- |
 | `linux-6.18` | [kernel.org `linux-6.18.y`](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git) (`longterm`) | `6.18.71` | Primary LTS kernel baseline (`latest-lts` default; ignores non-LTS `stable`/`mainline`; `linux-next-lts` reserved) |
-| `Debian` | [deb.debian.org](https://deb.debian.org/debian) / `security.debian.org` (`arm64`) | Debian 13 `trixie` / 12 `bookworm` | Authentic `glibc` + `systemd` + `apt`/`dpkg` userland base (`stable-and-lts`) |
+| `Debian` | [deb.debian.org](https://deb.debian.org/debian) / `security.debian.org` (`arm64`) | Debian 12 `bookworm` | Authentic `glibc` + `systemd` + `apt`/`dpkg` userland base (`lts`) |
 | `openwrt` | [openwrt/openwrt](https://github.com/openwrt/openwrt) (`main`) | `40216cca3332` (`2026-12-28`) | Direct upstream for generic 6.18 backports and base AN7581 SoC patches/DTS (`44` generic + `153` Airoha patches, `6` shared DTS) |
 | `airoha-mt76` | [openwrt/mt76](https://github.com/openwrt/mt76) (`master`) | `467ae2e3f190` (`2026-10-08`) | Official `openwrt/mt76` + `18` local patches (`17` MT7916 NPU/WED + Linux 6.18 `mac80211` compat) |
 | `linux-firmware` | [kernel.org `linux-firmware.git`](https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git) (`release-tag`) | `20261224` / `6569e83cfaab` | Tracked by `YYYYMMDD` release tags: EN7581 NPU base and MT7916 firmware (per-file SHA256 verified) |

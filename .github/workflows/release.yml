@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (leave empty for v0.0.0-manual-<shortsha>)"
+        description: "DROS version (e.g. v0.1.0, 0.1.0-rc1; leave empty for rolling latest)"
         required: false
         type: string
         default: ""
@@ -15,11 +15,12 @@ on:
         description: "Release publication state (ignored on tag push)"
         required: false
         type: choice
-        default: draft
+        default: auto
         options:
-          - draft
-          - prerelease
+          - auto
           - release
+          - prerelease
+          - draft
           - artifacts-only
       boards:
         description: "Optional comma-separated board IDs filter (empty = all enabled boards)"
@@ -50,6 +51,11 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
+      version_label: ${{ steps.plan.outputs.version_label }}
+      debian_version: ${{ steps.plan.outputs.debian_version }}
+      kernel_version: ${{ steps.plan.outputs.kernel_version }}
+      is_rolling_latest: ${{ steps.plan.outputs.is_rolling_latest }}
+      cleanup_pushed_tag: ${{ steps.plan.outputs.cleanup_pushed_tag }}
       should_publish: ${{ steps.plan.outputs.should_publish }}
       is_draft: ${{ steps.plan.outputs.is_draft }}
       is_prerelease: ${{ steps.plan.outputs.is_prerelease }}
@@ -100,7 +106,6 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
-          SHA: ${{ github.sha }}
           IN_TAG: ${{ github.event.inputs.release_tag }}
           IN_MODE: ${{ github.event.inputs.publish_mode }}
           IN_BOARDS: ${{ github.event.inputs.boards }}
@@ -110,14 +115,13 @@ jobs:
           set -eu
           if [ "$EVENT_NAME" = "push" ]; then
             TAG="$REF_NAME"
-            MODE="release"
+            MODE="auto"
             BOARDS=""
             SUITES=""
             SKIP_FLAG=""
           else
-            short_sha="${SHA%"${SHA#???????}"}"
-            TAG="${IN_TAG:-v0.0.0-manual-${short_sha}}"
-            MODE="${IN_MODE:-draft}"
+            TAG="${IN_TAG:-}"
+            MODE="${IN_MODE:-auto}"
             BOARDS="${IN_BOARDS:-}"
             SUITES="${IN_SUITES:-}"
             if [ "${IN_SKIP_QEMU:-false}" = "true" ]; then
@@ -138,6 +142,11 @@ jobs:
           printf '%s\n' "$plan_json"
           {
             printf 'tag=%s\n' "$(printf '%s' "$plan_json" | jq -r '.tag')"
+            printf 'version_label=%s\n' "$(printf '%s' "$plan_json" | jq -r '.version_label')"
+            printf 'debian_version=%s\n' "$(printf '%s' "$plan_json" | jq -r '.debian_version')"
+            printf 'kernel_version=%s\n' "$(printf '%s' "$plan_json" | jq -r '.kernel_version')"
+            printf 'is_rolling_latest=%s\n' "$(printf '%s' "$plan_json" | jq -r '.is_rolling_latest')"
+            printf 'cleanup_pushed_tag=%s\n' "$(printf '%s' "$plan_json" | jq -r '.cleanup_pushed_tag')"
             printf 'should_publish=%s\n' "$(printf '%s' "$plan_json" | jq -r '.should_publish')"
             printf 'is_draft=%s\n' "$(printf '%s' "$plan_json" | jq -r '.is_draft')"
             printf 'is_prerelease=%s\n' "$(printf '%s' "$plan_json" | jq -r '.is_prerelease')"
@@ -284,23 +293,46 @@ jobs:
             qemu-user-static binfmt-support arch-test qemu-system-arm
           python3 -m pip install "PyYAML>=6.0"
 
-      - name: Build per-board Rootfs and FIT .itb image
+      - name: Ensure arm64 binfmt_misc registration
         run: |
+          if ! arch-test arm64 >/dev/null 2>&1; then
+            sudo systemctl restart systemd-binfmt \
+              || sudo dpkg-reconfigure -f noninteractive qemu-user-static || true
+            arch-test arm64
+          fi
+
+      - name: Build per-board Rootfs and FIT .itb image
+        env:
+          BOARD: ${{ matrix.board }}
+          SUITE: ${{ matrix.suite }}
+          KERNEL_STREAM: ${{ matrix.kernel_stream }}
+          VERSION_LABEL: ${{ needs.prepare.outputs.version_label }}
+          IS_ROLLING_LATEST: ${{ needs.prepare.outputs.is_rolling_latest }}
+        run: |
+          set -eu
+          short_sha="${GITHUB_SHA%"${GITHUB_SHA#???????}"}"
+          out_name="dros-${VERSION_LABEL}-${BOARD}.itb"
+          if [ "$IS_ROLLING_LATEST" = "true" ]; then
+            image_id="${VERSION_LABEL}-g${short_sha}-${BOARD}"
+          else
+            image_id="${VERSION_LABEL}-${BOARD}"
+          fi
           PYTHONPATH=tools python3 -m dros_build build image \
-            --board "${{ matrix.board }}" \
-            --suite "${{ matrix.suite }}" \
-            --kernel-stream "${{ matrix.kernel_stream }}" \
+            --board "$BOARD" \
+            --suite "$SUITE" \
+            --kernel-stream "$KERNEL_STREAM" \
             --kernel-artifacts-dir build/kernel/artifacts \
             --kernel-deb-dir build/debs/kernel \
             --userspace-deb-dir build/debs/userspace \
-            --image-id "${{ needs.prepare.outputs.tag }}-${{ matrix.suite }}-${{ matrix.kernel_stream }}-${{ matrix.board }}" \
+            --image-id "$image_id" \
+            --output-name "$out_name" \
             --out-dir out
 
       - name: Verify FIT image in QEMU aarch64 + nandsim (Gate 4)
         if: needs.prepare.outputs.run_qemu == 'true'
         run: |
           PYTHONPATH=tools python3 -m dros_build verify qemu \
-            --image "out/dros-${{ matrix.suite }}-${{ matrix.kernel_stream }}-${{ matrix.board }}.itb" \
+            --image "out/dros-${{ needs.prepare.outputs.version_label }}-${{ matrix.board }}.itb" \
             --kernel build/kernel/artifacts/Image
 
       - name: Upload FIT image artifact
@@ -341,6 +373,8 @@ jobs:
       - name: Assemble reproducible release bundle and SHA256SUMS
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION_LABEL: ${{ needs.prepare.outputs.version_label }}
+          DEBIAN_VERSION: ${{ needs.prepare.outputs.debian_version }}
           RUN_QEMU: ${{ needs.prepare.outputs.run_qemu }}
           BOARDS: ${{ needs.prepare.outputs.boards }}
           SUITES: ${{ needs.prepare.outputs.suites }}
@@ -354,6 +388,8 @@ jobs:
           # shellcheck disable=SC2086
           PYTHONPATH=tools python3 -m dros_build release prepare \
             --tag "$TAG" \
+            --version-label "$VERSION_LABEL" \
+            --debian-version "$DEBIAN_VERSION" \
             --images-dir release-in/images \
             --kernel-deb-dir release-in/kernel \
             --userspace-deb-dir release-in/kernel \
@@ -368,7 +404,7 @@ jobs:
       - name: Upload assembled release bundle artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dros-release-bundle-${{ needs.prepare.outputs.tag }}
+          name: dros-release-bundle-${{ needs.prepare.outputs.version_label }}
           path: release-out/*
           retention-days: 90
           if-no-files-found: error
@@ -378,6 +414,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION_LABEL: ${{ needs.prepare.outputs.version_label }}
+          IS_ROLLING_LATEST: ${{ needs.prepare.outputs.is_rolling_latest }}
+          CLEANUP_PUSHED_TAG: ${{ needs.prepare.outputs.cleanup_pushed_tag }}
           IS_DRAFT: ${{ needs.prepare.outputs.is_draft }}
           IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
           COMMIT_SHA: ${{ github.sha }}
@@ -389,10 +428,20 @@ jobs:
               set -- "$@" "$tar_asset"
             fi
           done
+          if [ "$IS_ROLLING_LATEST" = "true" ]; then
+            git push --force origin "${COMMIT_SHA}:refs/tags/latest"
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$IS_ROLLING_LATEST" = "true" ]; then
+              for old_asset in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do
+                if [ ! -f "release-out/$old_asset" ]; then
+                  gh release delete-asset "$TAG" "$old_asset" -y
+                fi
+              done
+            fi
             gh release upload "$TAG" "$@" --clobber
             gh release edit "$TAG" \
-              --title "DROS $TAG" \
+              --title "DROS $VERSION_LABEL" \
               --notes-file release-out/RELEASE_NOTES.md \
               --draft="$IS_DRAFT" \
               --prerelease="$IS_PRERELEASE"
@@ -401,27 +450,30 @@ jobs:
               if [ "$IS_PRERELEASE" = "true" ]; then
                 gh release create "$TAG" "$@" \
                   --target "$COMMIT_SHA" \
-                  --title "DROS $TAG" \
+                  --title "DROS $VERSION_LABEL" \
                   --notes-file release-out/RELEASE_NOTES.md \
                   --draft \
                   --prerelease
               else
                 gh release create "$TAG" "$@" \
                   --target "$COMMIT_SHA" \
-                  --title "DROS $TAG" \
+                  --title "DROS $VERSION_LABEL" \
                   --notes-file release-out/RELEASE_NOTES.md \
                   --draft
               fi
             elif [ "$IS_PRERELEASE" = "true" ]; then
               gh release create "$TAG" "$@" \
                 --target "$COMMIT_SHA" \
-                --title "DROS $TAG" \
+                --title "DROS $VERSION_LABEL" \
                 --notes-file release-out/RELEASE_NOTES.md \
                 --prerelease
             else
               gh release create "$TAG" "$@" \
                 --target "$COMMIT_SHA" \
-                --title "DROS $TAG" \
+                --title "DROS $VERSION_LABEL" \
                 --notes-file release-out/RELEASE_NOTES.md
             fi
+          fi
+          if [ -n "${CLEANUP_PUSHED_TAG:-}" ] && [ "$CLEANUP_PUSHED_TAG" != "$TAG" ]; then
+            git push origin ":refs/tags/${CLEANUP_PUSHED_TAG}"
           fi

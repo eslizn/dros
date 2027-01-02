@@ -1,0 +1,3 @@
+# Copy to /etc/systemd/network/20-pon0.network.d/vlan.conf to attach VLAN subinterface(s) to pon0.
+[Network]
+VLAN=pon0.41

@@ -1,0 +1,18 @@
+# Acquire IPv6 default route (RA) and DHCPv6-PD delegated prefix on PPPoE links
+# when +ipv6 is enabled in /etc/ppp/peers/*, while preserving pppd IPCP/IPV6CP state.
+[Match]
+Name=ppp*
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+KeepConfiguration=yes
+DHCP=ipv6
+IPv6AcceptRA=yes
+
+[DHCPv6]
+WithoutRA=solicit
+
+[IPv6AcceptRA]
+DHCPv6Client=always

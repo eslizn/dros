@@ -65,7 +65,7 @@
 2. **持久化文档/本地化剔除**（`/etc/dpkg/dpkg.cfg.d/01nodoc`）：通过 `path-exclude` 排除 `/usr/share/doc/*`（保留 `copyright` 满足开源许可证合规）、`/usr/share/man/*`、`/usr/share/info/*`、`/usr/share/locale/*`（保留 `C.UTF-8`）、`/usr/include/*` 及静态库 `*.a`。
 3. **APT 压缩索引与语言精简**（`/etc/apt/apt.conf.d/02compress-indexes`）：开启 `Acquire::GzipIndexes "true";` 与 `APT::Acquire::Languages "none";`，将 `apt update` 索引落盘体积从 ~95 MiB 压缩至 **~14 MiB**，解析速度提升约 3 倍；镜像打包前清空 `/var/lib/apt/lists/*` 与 `/var/cache/apt/archives/*.deb`。
 4. **`initramfs` 瘦身、闪存写保护与高压缩比文件系统**：
-   - `packages/initramfs-overlay-ubi/hooks/overlay-ubi` 设置 `PREREQ="udev"` 并剔除未压缩约 `13.5 MiB` 的 `hwdb.bin`（同时在 `copy_exec` 前移除既有 BusyBox 硬链接以确保打入真实 `util-linux` `losetup`）；`trixie` 整包 `.itb` 因此再缩减约 `1.7 MiB`；
+   - `packages/initramfs-overlay-ubi/hooks/overlay-ubi` 设置 `PREREQ="udev"` 并剔除未压缩约 `13.5 MiB` 的 `hwdb.bin`（同时在 `copy_exec` 前移除既有 BusyBox 硬链接以确保打入真实 `util-linux` `losetup`）；
    - `journald` 配置 `Storage=volatile`、`RuntimeMaxUse=8M`（杜绝日志写穿 NAND）；
    - 开启 `CONFIG_ZRAM=m` 挂载压缩内存交换区，防止大包 `dpkg` 解包 OOM 且零闪存磨损；
    - SquashFS 参数：`mksquashfs -comp xz -b 256K -Xbcj arm -noappend`（ARM 指令流 BCJ 过滤显著提升压缩率）；
@@ -75,18 +75,15 @@
 
 ## 4. 固件实测体积矩阵（FIT `.itb`，红线 `<= 58.00 MiB`）
 
-以下为当前已通过 Gate 3/4 验收的全部 6 份生产镜像实测数据（裸 `Image` = `17.14 MiB`，满足 `<= 36.00 MiB` 红线）：
+以下为当前已通过 Gate 3/4 验收的 3 份 Debian 12 `bookworm` 镜像数据（`HG5382A` 为最新 `6.18.71` 纯 C11 + `router-buttons` + `hwmon` + 内嵌 NPU 固件 `initramfs` 实测值；裸 `Image` = `17.20 MiB`，满足 `<= 36.00 MiB` 红线）：
 
 | 镜像（发行版 × 机型） | Kernel (`Image.gz`) + DTB | `initramfs.cpio.xz` | SquashFS (`rootfs`) | FIT `.itb` 总大小 | 距 `58 MiB` 余量 | `rootfs_data` / 预留区 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `bookworm` × `HG5382A` | `6.90 MiB` | `4.15 MiB` | `37.98 MiB` | **`49.04 MiB`** | `8.96 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
+| `bookworm` × `HG5382A` | `6.91 MiB` | `4.04 MiB` | `37.23 MiB` | **`48.21 MiB`** | `9.79 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
 | `bookworm` × `HG5585F-CT` | `6.90 MiB` | `4.14 MiB` | `39.68 MiB` | **`50.73 MiB`** | `7.27 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
 | `bookworm` × `HG5585F-CU` | `6.90 MiB` | `4.14 MiB` | `39.68 MiB` | **`50.73 MiB`** | `7.27 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
-| `trixie` × `HG5382A` | `6.90 MiB` | `6.17 MiB` | `39.95 MiB` | **`53.04 MiB`** | `4.96 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
-| `trixie` × `HG5585F-CT` | `6.90 MiB` | `6.16 MiB` | `41.73 MiB` | **`54.80 MiB`** | `3.20 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
-| `trixie` × `HG5585F-CU` | `6.90 MiB` | `6.16 MiB` | `41.73 MiB` | **`54.80 MiB`** | `3.20 MiB` | `~118 MiB` (`zstd`) + `64 MiB` |
 
-> 各镜像的精确字节数、`/images/rootfs` 对齐偏移及 SHA256 见 [06. M1 端到端验收报告](06-acceptance-report.md)。
+> `HG5382A` 镜像的精确字节数、`/images/rootfs` 对齐偏移及 SHA256 见 [06. DROS 端到端验收报告](06-acceptance-report.md)；`HG5585F-CT`/`CU` 数据沿用早先基线实测。
 
 ---
 
@@ -97,7 +94,7 @@
 DROS 通过三重机制彻底根除该问题：
 
 1. **APT 锁定内核层包**（`/etc/apt/preferences.d/00-hold-kernel`）：将 `linux-image-*`、`linux-headers-*`、`airoha-pon-modules`、`airoha-pon-modules-*`、`airoha-mt76-modules`、`airoha-mt76-modules-*`、`initramfs-overlay-ubi` 设为 `Pin-Priority: -1`（仅允许随 `fit-sysupgrade` 整包原子更新）。
-2. **构建期唯一底座指纹（`/etc/image-id`）**：每次构建向 SquashFS 写入唯一的 `BUILD_ID`（如 `trixie-6.18-fiberhome_hg5382a-<timestamp>`）。
+2. **构建期唯一底座指纹（`/etc/image-id`）**：每次构建向 SquashFS 写入唯一的 `BUILD_ID`（如 `bookworm-6.18-fiberhome_hg5382a-<timestamp>`）。
 3. **`initramfs` 跨版本自动协调流程**（`scripts/local-bottom/overlay-ubi`）：
    - 对比 `/run/rom/etc/image-id` 与 `/run/overlay/upper/.base-image-id`；
    - **若一致**：正常挂载 OverlayFS（同版本小改动完全无损）；

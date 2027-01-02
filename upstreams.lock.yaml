@@ -17,7 +17,7 @@ tracking_policy:
   min_kernel_series: "6.18"
   target_stream: null
   target_version: null
-  debian_channel: stable-and-lts
+  debian_channel: lts
 
 upstreams:
   linux-6.18:

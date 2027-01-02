@@ -9,6 +9,7 @@ DHCPServer=yes
 IPv4Forwarding=yes
 IPv6Forwarding=yes
 IPv6SendRA=yes
+DHCPPrefixDelegation=yes
 
 [DHCPServer]
 PoolOffset=100

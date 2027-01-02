@@ -40,7 +40,7 @@
 ## 3. Day-1 Access & Core Configuration (Native Debian FHS)
 
 ### 3.1 Login & Default Network
-- `br-lan` defaults to **`192.168.1.1/24`** with `systemd-networkd` DHCPv4 + IPv6 RA enabled, while `dnsmasq.service` (`dnsmasq-base`) serves DNS caching and forwarding on `br-lan` / `lo` port 53 (upstream DNS syncs automatically from PPPoE `usepeerdns` or `systemd-networkd` `networkd-resolvconf`, and custom rules can be placed in `/etc/dnsmasq.d/*.conf`).
+- `br-lan` defaults to **`192.168.1.1/24`** with `systemd-networkd` DHCPv4, IPv6 RA, and **DHCPv6 prefix delegation (`DHCPPrefixDelegation=yes`)** enabled, while `dnsmasq.service` (`dnsmasq-base`) serves DNS caching and forwarding on `br-lan` / `lo` port 53 (upstream DNS syncs automatically from PPPoE `usepeerdns` or `systemd-networkd` `networkd-resolvconf`, yielding while PPP is active and resyncing on disconnect; custom rules live in `/etc/dnsmasq.d/*.conf`).
 - **SSH access**:
   - If `SSH_AUTHORIZED_KEYS` was supplied at build time: sign in as `root@192.168.1.1` with your key (password login disabled).
   - Otherwise, connect directly on an isolated LAN with `ssh -tt root@192.168.1.1`. The initial password is empty and must be changed immediately. Only clients on `192.168.1.0/24` connecting to `192.168.1.1` can use empty-password SSH. Reconnect after changing it. Anyone on that LAN may claim first login. Upgrading from admin-based images disables admin and uses the new root credentials. Host keys are generated per device.
@@ -63,9 +63,27 @@
    ```
    > The multicall symlink `pondctl` also supports `pondctl status --line line0`, `pondctl datapath --line line0`, and `pondctl events --line line0 --after 0`.
 
-### 3.3 Internet VLAN, PPPoE, Wi-Fi 6 AP & Hardware Offload
-- **VLAN subinterface** (e.g. VLAN 41): Add `30-pon0.41.netdev` and `31-pon0.41.network` under `/etc/systemd/network/` attached to `pon0`, then run `networkctl reload`.
-- **PPPoE**: Configure standard Debian `ppp` files `/etc/ppp/peers/provider` (keep `usepeerdns`) and `/etc/ppp/chap-secrets`, then use `pon provider` / `poff` or `ppp@provider.service`.
+### 3.3 Internet VLAN, PPPoE / IPoE, IPv6-PD, Wi-Fi 6 AP & Hardware Offload
+> The image pre-installs `ppp@.service` (with a `pon-core` drop-in `After=pond@line0.service`), `/etc/ppp/peers/provider.example`, `30-ppp-ipv6.network` (requests IPv6 RA default route + DHCPv6-PD prefix on `ppp*` links with `+ipv6` and delegates to `br-lan`), and `pon0` VLAN example templates.
+
+- **VLAN + PPPoE** (e.g. ISP Internet VLAN `41`; for untagged lines skip the VLAN copies and use `nic-pon0`):
+  ```sh
+  mkdir -p /etc/systemd/network/20-pon0.network.d
+  cp /etc/systemd/network/20-pon0-vlan.conf.example /etc/systemd/network/20-pon0.network.d/vlan.conf
+  cp /etc/systemd/network/30-pon0.41.netdev.example /etc/systemd/network/30-pon0.41.netdev
+  cp /etc/systemd/network/31-pon0.41.network.example /etc/systemd/network/31-pon0.41.network
+  # Adjust interface names and Id if your ISP VLAN differs from 41
+  networkctl reload
+
+  cp /etc/ppp/peers/provider.example /etc/ppp/peers/provider
+  chmod 0640 /etc/ppp/peers/provider
+  # Replace nic-wan with nic-pon0.41 and set your username (keep noauth, usepeerdns, +ipv6)
+  # Add '"your_account" * "your_password" *' to /etc/ppp/chap-secrets and /etc/ppp/pap-secrets
+  systemctl enable --now ppp@provider.service
+  ```
+- **IPoE / Dynamic DHCP**:
+  - Tagged VLAN: copy the three VLAN templates above, uncomment `DHCP=yes`, `IPv6AcceptRA=yes`, and the `[DHCPv6]` / `[IPv6AcceptRA]` blocks in `31-pon0.41.network`, then run `networkctl reload`.
+  - Untagged: add `/etc/systemd/network/20-pon0.network.d/dhcp.conf` with `[Network]` `DHCP=yes`, `IPv6AcceptRA=yes`, `[DHCPv6]` `WithoutRA=solicit`, and `[IPv6AcceptRA]` `DHCPv6Client=always`, then run `networkctl reload`.
 - **Enabling dual-band Wi-Fi 6 AP on `HG5585F-CT/CU` (radios off by default)**:
   ```sh
   cp /etc/hostapd/wlan0.conf.example /etc/hostapd/wlan0.conf
@@ -121,7 +139,7 @@ apt update && apt install -y lm-sensors && sensors
 
 ### 4.1 Routine Online Upgrade (Preserves Config & Whitelist)
 ```sh
-fit-sysupgrade /tmp/dros-trixie-6.18-fiberhome_hg5382a.itb
+fit-sysupgrade /tmp/dros-bookworm-6.18-fiberhome_hg5382a.itb
 reboot
 ```
 - Before flashing, validates the `<= 58 MiB` ceiling, board `compatible`, all four component ranges and checksums, then compares staged bytes with the source before swapping (checksums are not signatures; use trusted images only).
@@ -168,14 +186,17 @@ See [05-voip-fxs-roadmap.md](05-voip-fxs-roadmap.md) for the VoIP bring-up roadm
 
 ## 6. Release Pipeline & Artifact Verification (Tag / Manual)
 
-Releases are built and published by the dedicated [`.github/workflows/release.yml`](../../.github/workflows/release.yml) workflow (least-privilege `contents: read` globally, with `contents: write` scoped strictly to the final publish job):
+Releases are built and published by the dedicated [`.github/workflows/release.yml`](../../.github/workflows/release.yml) workflow (least-privilege `contents: read` globally, with `contents: write` scoped strictly to the final publish job), embedding upstream versions automatically:
 
-- **Tag trigger (`v*`)**: `vX.Y.Z` publishes a formal **Release**; hyphenated tags (e.g., `v0.1.0-rc1`) publish as a **Pre-release**. All 6 matrix `.itb` images (`3` boards × `trixie` / `bookworm`) must pass Gate 4 QEMU `nandsim` verification before publishing.
-- **Manual trigger (`workflow_dispatch`)**: Defaults to **Draft** (`prerelease`, `release`, and `artifacts-only` are selectable), supports comma-separated `boards` / `suites` filters and a manual-only `skip_qemu` override, and updates existing releases idempotently on rerun (`--clobber`).
-- **Release assets & checksum check**: Includes all `.itb` images, `dros-debs-<tag>-arm64.tar.gz` (reproducible tarball of self-built kernel and userspace `.deb` packages), `release-manifest.json`, and `SHA256SUMS`. Verify downloads with:
+- **Composite version format**: Resolves the live Debian point release (e.g. `12.15`) and locked kernel version from `upstreams.lock.yaml` (e.g. `6.18.71`):
+  - Versioned releases: `v<dros_ver>-deb<deb>-k<kern>` (e.g. `v0.1.0-deb12.15-k6.18.71`, pre-release `v0.1.0-rc1-deb12.15-k6.18.71`).
+  - Untagged rolling releases: reuses the single fixed Git tag **`latest`** while titles and asset names carry `latest-deb12.15-k6.18.71` (force-updates `latest` and prunes stale assets from prior upstream versions).
+- **Tag trigger (`v*`)**: All 3 matrix `.itb` images (`3` boards × `bookworm`) must pass Gate 4 QEMU `nandsim` verification. Full composite tags are validated against upstream versions; short SemVer tags (e.g. `v0.1.0`) are auto-expanded to composite tags and the temporary short tag is removed from remote after publishing.
+- **Manual trigger (`workflow_dispatch`)**: Leave `release_tag` empty for rolling `latest`. Default `publish_mode` is `auto` (formal versions publish as **Release**, pre-releases and `latest` publish as **Pre-release**; `release`, `prerelease`, `draft`, and `artifacts-only` remain selectable), with `boards` / `suites` filters and a manual-only `skip_qemu` override.
+- **Release assets & checksum check**: Ships versioned `dros-<version>-<board>.itb` images, `dros-debs-<version>-arm64.tar.gz` (reproducible tarball of self-built kernel and userspace `.deb` packages), `release-manifest.json` (with `debian_version`, `kernel_version`, and locked upstream metadata), and `SHA256SUMS`. Verify downloads with:
   ```sh
   sha256sum -c SHA256SUMS
   ```
-- **Local bundle assembly**: Run `PYTHONPATH=tools python3 -m dros_build release prepare --tag <tag> --images-dir out --kernel-deb-dir build/debs/kernel --userspace-deb-dir build/debs/userspace --out-dir release-out` (add `--allow-partial` if you only built a subset of boards).
+- **Local bundle assembly**: Preview the label with `PYTHONPATH=tools python3 -m dros_build release tag --version v0.1.0`, then run `PYTHONPATH=tools python3 -m dros_build release prepare --tag <tag> --version-label <label> --images-dir out --kernel-deb-dir build/debs/kernel --userspace-deb-dir build/debs/userspace --out-dir release-out` (add `--allow-partial` if you only built a subset of boards).
 - **Private repo note**: If GitHub Actions jobs fail immediately with zero steps on a private repo, check Actions permissions/billing quota under repository Settings or attach a self-hosted runner.
 

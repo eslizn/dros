@@ -477,6 +477,14 @@ def run_qemu_acceptance(
                     )
                 results["checks"]["avail_eraseblocks"] = avail_lebs
 
+                con.run_cmd(
+                    "for _ in $(seq 1 60); do "
+                    '[ "$(systemctl is-active ssh || true)" = "active" ] && break; '
+                    "sleep 1; done",
+                    "WAIT_SSH",
+                    timeout=90.0,
+                )
+
                 out = con.run_cmd(
                     "for s in systemd-networkd ssh nftables dnsmasq; do "
                     "echo SVC_${s}=$(systemctl is-active $s); done; "

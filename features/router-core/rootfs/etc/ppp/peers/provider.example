@@ -1,0 +1,20 @@
+# Copy to /etc/ppp/peers/provider (chmod 0640) and edit interface + account.
+# Add credentials to /etc/ppp/chap-secrets and /etc/ppp/pap-secrets:
+#   "your_account" * "your_password" *
+noauth
+hide-password
+plugin pppoe.so
+# Replace nic-wan with your WAN or VLAN subinterface (e.g. nic-wan.41).
+nic-wan
+user "your_account"
+usepeerdns
+defaultroute
+replacedefaultroute
+persist
+maxfail 0
+holdoff 5
+mtu 1492
+mru 1492
+noaccomp
+default-asyncmap
++ipv6

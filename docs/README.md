@@ -17,7 +17,7 @@
 ## 系统架构与核心机制
 
 - [01. 总体分层架构与原生 Debian 控制面](01-architecture.md) — 五大架构不变量、四层正交解耦模型、主线 `ubiblock` + `fdtget` + `losetup` 启动链路、原生 Debian FHS 映射、纯 C11 通用 PON 服务架构（`pond` / `ponctl` / `/etc/pon/pon.conf`）、硬件卸载闭环以及运行时关键暗坑加固。
-- [02. 闪存布局、内存红线与无损裁剪规范](02-storage-and-trimming.md) — 256 MiB Parallel NAND 与 UBI 卷契约、512 MiB DDR4 内存映射与双红线门禁（`.itb <= 58 MiB`、裸 `Image <= 36 MiB`）、`mmdebstrap` 四级无损裁剪、6 份镜像实测体积表及 OverlayFS 跨版本防遮蔽机制。
+- [02. 闪存布局、内存红线与无损裁剪规范](02-storage-and-trimming.md) — 256 MiB Parallel NAND 与 UBI 卷契约、512 MiB DDR4 内存映射与双红线门禁（`.itb <= 58 MiB`、裸 `Image <= 36 MiB`）、`mmdebstrap` 四级无损裁剪、3 份镜像实测体积表及 OverlayFS 跨版本防遮蔽机制。
 - [03. 二维版本矩阵与上游补丁追踪流水线](03-upstream-and-patches.md) — `Kernel Stream × Debian Suite × Board` 矩阵与内核共享去重、官方直连上游与仓内内化组件清单、单目录 `10-openwrt-bsp` 交错溯源与三层零偏移补丁队列、`dros_build.sync` 自动同步变基流程及四道 CI 验证门禁。
 - [05. VoIP 电话口（FXS/PCM）技术路线](05-voip-fxs-roadmap.md) — AN7581 ASoC PCM 控制器现状、内核模块与 DT Overlay 预留、`extract-voip-hw.sh` 原厂探测工具、`baresip-core` 轻量化集成及三阶段落地计划。
 
